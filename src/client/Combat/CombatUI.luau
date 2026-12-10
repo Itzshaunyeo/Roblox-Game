@@ -529,6 +529,7 @@ function CombatUI:layoutHand(instant: boolean)
 		return
 	end
 	local size = self.hand.AbsoluteSize
+	self.hand:SetAttribute("DebugLayout", `{size.X}x{size.Y} n={count} at {os.clock()}`)
 	local cardHeight = math.min(size.Y * 0.9, size.X * 0.3)
 	local cardWidth = cardHeight * 0.72
 	local spacing = math.min(cardWidth * 1.02, (size.X - cardWidth) / math.max(count - 1, 1))
