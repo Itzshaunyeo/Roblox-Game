@@ -1647,7 +1647,7 @@ function CombatUI.new(callbacks)
 
 	-- HAND
 	self.hand = make("Frame", { Name = "Hand", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.fromScale(0.5, 1),
-		Size = UDim2.fromScale(0.7, 0.33), BackgroundTransparency = 1, Parent = root })
+		Size = UDim2.fromScale(0.7, 0.36), BackgroundTransparency = 1, Parent = root })
 	self.hand:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 		self:layoutHand(true)
 	end)
@@ -1830,7 +1830,9 @@ end
 
 function CombatUI:makeCard(data)
 	local typeColor = COLORS[data.type] or COLORS.Skill
-	local card = make("TextButton", { Name = "Card_" .. data.uid, Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(0.5, 0.5),
+	-- A Frame, not a TextButton: a button that is pressed and then destroyed mid-press (cards fly
+	-- away when played) can leave Roblox's button press state stuck and block other buttons.
+	local card = make("Frame", { Name = "Card_" .. data.uid, Active = true, AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundColor3 = COLORS.panel, Parent = self.hand },
 		{ corner(8), stroke(typeColor, 3), make("UIScale", { Scale = 1 }) })
 	label({ Name = "Cost", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.1, 0.07), Size = UDim2.fromScale(0.3, 0.2),
@@ -1937,7 +1939,7 @@ function CombatUI:layoutHand(instant: boolean)
 		return
 	end
 	local size = self.hand.AbsoluteSize
-	local cardHeight = size.Y * 0.92
+	local cardHeight = math.min(size.Y * 0.9, size.X * 0.3)
 	local cardWidth = cardHeight * 0.72
 	local spacing = math.min(cardWidth * 1.02, (size.X - cardWidth) / math.max(count - 1, 1))
 	local mid = (count + 1) / 2
@@ -1947,7 +1949,7 @@ function CombatUI:layoutHand(instant: boolean)
 			local offset = index - mid
 			local lifted = uid == self.hoverUid or uid == self.selectedUid
 			local x = size.X / 2 + offset * spacing
-			local y = size.Y / 2 + 10 + math.abs(offset) ^ 2 * 4
+			local y = size.Y - cardHeight / 2 - 4 + math.abs(offset) ^ 2 * 3
 			local rotation = offset * 4
 			if lifted then
 				y -= cardHeight * 0.22
@@ -2021,8 +2023,8 @@ function CombatUI:tryPlay(uid: number, targetUid: number?)
 		return
 	end
 	if not data.playable then
-		self:showError("not_enough_ram")
 		self:clearSelection()
+		self:showError("not_enough_ram")
 		return
 	end
 	self:clearSelection()
