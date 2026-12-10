@@ -36,7 +36,7 @@ local COLORS = {
 	Power = Color3.fromRGB(190, 110, 255),
 	Overclocked = Color3.fromRGB(80, 255, 170),
 	Scrambled = Color3.fromRGB(255, 210, 80),
-	Corrupted = Color3.fromRGB(160, 40, 60),
+	Corrupted = Color3.fromRGB(255, 80, 80),
 }
 
 local INTENT_ICONS = {
@@ -120,6 +120,27 @@ local function bar(parent: Instance, name: string, position: UDim2, size: UDim2,
 	return back
 end
 
+-- Run callback when a button is pressed. Reacts on press (mouse down / touch start) instead of
+-- only on Activated: in playtests Activated was sometimes skipped right after another button
+-- had been clicked, which made End Turn feel dead. Activated is still connected so gamepads work;
+-- a short debounce stops a single click from counting twice.
+local function onPress(button: GuiButton, callback: () -> ())
+	local lastFired = 0
+	local function fire()
+		if os.clock() - lastFired < 0.3 then
+			return
+		end
+		lastFired = os.clock()
+		callback()
+	end
+	button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			fire()
+		end
+	end)
+	button.Activated:Connect(fire)
+end
+
 -- BUILD THE SCREEN ---------------------------------------------------------------------------
 
 function CombatUI.new(callbacks)
@@ -178,7 +199,7 @@ function CombatUI.new(callbacks)
 	self.enemyStatuses = label({ Name = "Statuses", Text = "", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0.91),
 		Size = UDim2.fromScale(1, 0.08), TextColor3 = COLORS.gold, Parent = enemyArea })
 
-	self.enemyButton.Activated:Connect(function()
+	onPress(self.enemyButton, function()
 		self:onEnemyTapped()
 	end)
 
@@ -212,15 +233,22 @@ function CombatUI.new(callbacks)
 	self.discardPile = label({ Name = "DiscardPile", Text = "USED 0", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.93, 0.92),
 		Size = UDim2.fromScale(0.11, 0.06), BackgroundTransparency = 0.2, BackgroundColor3 = COLORS.panel, Parent = root }, { corner(6) })
 
-	self.endTurnButton = make("TextButton", { Name = "EndTurnButton", Text = "END TURN", Font = Enum.Font.Arcade, TextScaled = true,
+	self.endTurnButton = make("TextButton", { Name = "EndTurnButton", Text = "END TURN (E)", Font = Enum.Font.Arcade, TextScaled = true,
 		TextColor3 = COLORS.background, BackgroundColor3 = COLORS.gold, AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.92, 0.66), Size = UDim2.fromScale(0.13, 0.09), Parent = root },
 		{ corner(8), make("UIPadding", { PaddingLeft = UDim.new(0.08, 0), PaddingRight = UDim.new(0.08, 0),
 			PaddingTop = UDim.new(0.15, 0), PaddingBottom = UDim.new(0.15, 0) }) })
-	self.endTurnButton.Activated:Connect(function()
+	local function endTurn()
 		if self.snapshot and self.snapshot.phase == "PlayerTurn" then
 			self:clearSelection()
 			self.callbacks.endTurn()
+		end
+	end
+	onPress(self.endTurnButton, endTurn)
+	-- Keyboard shortcut on PC: E ends the turn.
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if not gameProcessed and input.KeyCode == Enum.KeyCode.E then
+			endTurn()
 		end
 	end)
 
@@ -261,7 +289,7 @@ function CombatUI.new(callbacks)
 	self.againButton = make("TextButton", { Name = "PlayAgainButton", Text = "PLAY AGAIN", Font = Enum.Font.Arcade, TextScaled = true,
 		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.58), Size = UDim2.fromScale(0.2, 0.08),
 		BackgroundColor3 = COLORS.ram, TextColor3 = COLORS.background, ZIndex = 81, Parent = self.endScreen }, { corner(8) })
-	self.againButton.Activated:Connect(function()
+	onPress(self.againButton, function()
 		self.endScreen.Visible = false
 		self.callbacks.startCombat()
 	end)
