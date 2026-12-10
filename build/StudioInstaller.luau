@@ -1646,10 +1646,18 @@ function CombatUI.new(callbacks)
 		Size = UDim2.fromScale(0.5, 0.08), TextColor3 = COLORS.gold, TextTransparency = 1, TextStrokeTransparency = 1, Parent = root })
 
 	-- HAND
-	self.hand = make("Frame", { Name = "Hand", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.fromScale(0.5, 1),
+	self.hand = make("Frame", { Name = "Hand", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.fromScale(0.5, 0.99),
 		Size = UDim2.fromScale(0.7, 0.36), BackgroundTransparency = 1, Parent = root })
+	-- Re-fan the hand whenever the screen size changes (rotating a phone, resizing the window).
+	-- Right after the ScreenGui is created its sizes can still be a default, so also re-fan a
+	-- moment after every render (see render()).
 	self.hand:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 		self:layoutHand(true)
+	end)
+	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+		task.defer(function()
+			self:layoutHand(true)
+		end)
 	end)
 
 	-- TOOLTIP
@@ -1929,6 +1937,9 @@ function CombatUI:renderHand(hand, events)
 		table.insert(self.handOrder, data.uid)
 	end
 	self:layoutHand(false)
+	task.delay(0.1, function()
+		self:layoutHand(false)
+	end)
 end
 
 -- Fan the cards in an arc. Hovered/selected card lifts and straightens.
