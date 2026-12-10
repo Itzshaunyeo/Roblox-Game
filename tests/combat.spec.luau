@@ -1,0 +1,344 @@
+-- Combat rules tests. Run from the repo root:  lune run tests/combat.spec.luau
+-- (Lune: https://lune-org.github.io/docs — a standalone Luau runtime, not needed to play the game.)
+
+local Harness = require("./harness")
+
+local defs = Harness.defs()
+local CombatEngine = Harness.require(Harness.Server.Combat.CombatEngine)
+local Rng = Harness.require(Harness.Server.Combat.Rng)
+
+local passed, failed = 0, 0
+local function test(name: string, fn)
+	local ok, err = pcall(fn)
+	if ok then
+		passed += 1
+		print("  PASS  " .. name)
+	else
+		failed += 1
+		print("  FAIL  " .. name .. "\n        " .. tostring(err))
+	end
+end
+
+local function eq(actual, expected, label: string?)
+	if actual ~= expected then
+		error(`{label or "value"}: expected {tostring(expected)}, got {tostring(actual)}`, 2)
+	end
+end
+
+local function newFight(seed: number?, deck: { string }?)
+	local engine = CombatEngine.new(defs, {
+		seed = seed or 1,
+		deck = deck or defs.rules.StarterDeck,
+		enemyIds = { "pixel_pest" },
+	})
+	engine:start()
+	return engine
+end
+
+local function findInHand(engine, cardId: string)
+	for _, card in engine.hand do
+		if card.cardId == cardId then
+			return card
+		end
+	end
+	return nil
+end
+
+-- Card ids that are in every zone, sorted: proves no card was lost or copied.
+local function zoneSignature(engine): string
+	local uids = engine:allCardUids()
+	table.sort(uids)
+	return table.concat(uids, ",")
+end
+
+print("Combat engine")
+
+test("a fight starts with 5 cards, 3 RAM and an intent", function()
+	local engine = newFight()
+	eq(#engine.hand, 5, "hand")
+	eq(#engine.drawPile, 5, "draw pile")
+	eq(engine.player.ram, 3, "ram")
+	eq(engine.phase, "PlayerTurn", "phase")
+	eq(engine.enemies[1].intent.kind, "Attack", "first intent (Chomp)")
+	eq(engine.enemies[1].intent.damage, 7, "intent damage")
+end)
+
+test("Bit Strike deals 6 and costs 1 RAM", function()
+	local engine = newFight(1, { "bit_strike", "bit_strike", "bit_strike", "bit_strike", "bit_strike" })
+	local enemy = engine.enemies[1]
+	local hpBefore = enemy.hp
+	local ok = engine:playCard(engine.hand[1].uid, enemy.uid)
+	assert(ok, "play failed")
+	eq(enemy.hp, hpBefore - 6, "enemy hp")
+	eq(engine.player.ram, 2, "ram")
+	eq(#engine.discardPile, 1, "discard")
+end)
+
+test("a refused play changes nothing", function()
+	local engine = newFight(1, { "packet_burst", "packet_burst", "packet_burst", "packet_burst", "packet_burst" })
+	assert(engine:playCard(engine.hand[1].uid, 1))
+	local before = Harness.serialize(engine:snapshot())
+	local ok, reason = engine:playCard(engine.hand[1].uid, 1) -- costs 2, only 1 RAM left
+	eq(ok, false, "ok")
+	eq(reason, "not_enough_ram", "reason")
+	eq(Harness.serialize(engine:snapshot()), before, "state")
+	local ok2, reason2 = engine:playCard(9999, 1)
+	eq(ok2, false)
+	eq(reason2, "card_not_in_hand")
+	engine.player.ram = 3
+	local ok3, reason3 = engine:playCard(engine.hand[1].uid, 42)
+	eq(ok3, false)
+	eq(reason3, "bad_target")
+end)
+
+test("Block absorbs damage and clears at the start of your turn", function()
+	local engine = newFight(1, { "firewall", "firewall", "firewall", "firewall", "firewall" })
+	for _ = 1, 3 do
+		assert(engine:playCard(engine.hand[1].uid))
+	end
+	eq(engine.player.block, 15, "block")
+	local hp = engine.player.hp
+	engine:endTurn() -- Chomp for 7 into 15 block
+	eq(engine.player.hp, hp, "hp unchanged")
+	eq(engine.player.block, 0, "block cleared at turn start")
+end)
+
+test("Exposed makes the target take 50% more and wears off", function()
+	local engine = newFight(1, { "packet_burst", "bit_strike", "bit_strike", "bit_strike", "bit_strike" })
+	local enemy = engine.enemies[1]
+	assert(engine:playCard(findInHand(engine, "packet_burst").uid, enemy.uid))
+	eq(enemy.statuses.Exposed, 2, "exposed stacks")
+	local hp = enemy.hp
+	assert(engine:playCard(findInHand(engine, "bit_strike").uid, enemy.uid))
+	eq(enemy.hp, hp - 9, "6 * 1.5")
+	engine:endTurn()
+	eq(enemy.statuses.Exposed, 1, "decays at end of enemy turn")
+end)
+
+test("Virus ticks at the start of the enemy turn and goes down", function()
+	local engine = newFight(1, { "malware_drip", "firewall", "firewall", "firewall", "firewall" })
+	local enemy = engine.enemies[1]
+	assert(engine:playCard(findInHand(engine, "malware_drip").uid, enemy.uid))
+	local hp = enemy.hp
+	engine:endTurn()
+	eq(enemy.hp, hp - 5, "virus damage")
+	eq(enemy.statuses.Virus, 4, "virus decays")
+end)
+
+test("Overclock adds damage and the intent shows it", function()
+	local engine = newFight(1)
+	local enemy = engine.enemies[1]
+	engine:applyStatus(enemy, "Overclock", 2)
+	engine:refreshIntents()
+	eq(enemy.intent.damage, 9, "7 + 2")
+end)
+
+test("drawing reshuffles the discard pile when the draw pile runs out", function()
+	local engine = newFight(3)
+	engine:endTurn()
+	eq(#engine.hand, 5, "turn 2 hand")
+	eq(#engine.drawPile, 0, "draw pile used up")
+	engine:endTurn()
+	eq(#engine.hand, 5, "turn 3 hand after reshuffle")
+	eq(#engine.drawPile + #engine.discardPile + #engine.hand, 10, "deck size")
+end)
+
+test("hand limit: extra draws go to the discard pile", function()
+	local deck = table.create(15, "ping")
+	local engine = newFight(1, deck)
+	engine:drawCards(10)
+	eq(#engine.hand, 10, "hand capped")
+	eq(#engine.discardPile, 5, "burned")
+end)
+
+test("a glitched card uses its mutation data (Scrambled Bit Strike hits 3x3)", function()
+	local engine = CombatEngine.new(defs, {
+		seed = 1,
+		deck = { { cardId = "bit_strike", mutation = "Scrambled" } },
+		enemyIds = { "pixel_pest" },
+	})
+	engine:start()
+	local enemy = engine.enemies[1]
+	local hp = enemy.hp
+	assert(engine:playCard(engine.hand[1].uid, enemy.uid))
+	eq(enemy.hp, hp - 9, "3 hits of 3")
+	eq(engine:snapshot().hand[1], nil)
+end)
+
+test("CardPlayed hook fires so the glitch system can plug in", function()
+	local engine = newFight(1)
+	local seen = nil
+	engine:on("CardPlayed", function(_, payload)
+		seen = payload.card.id
+		payload.instance.mutation = "Overclocked"
+	end)
+	local card = engine.hand[1]
+	assert(engine:playCard(card.uid, 1))
+	eq(seen, card.cardId, "hook payload")
+	eq(card.mutation, "Overclocked", "instance mutated for the rest of the run")
+end)
+
+test("killing the enemy wins; losing all HP loses", function()
+	local engine = newFight(1)
+	local enemy = engine.enemies[1]
+	enemy.hp = 1
+	assert(engine:playCard(findInHand(engine, "bit_strike").uid, enemy.uid))
+	eq(engine.phase, "Won", "won")
+	local ok, reason = engine:endTurn()
+	eq(ok, false)
+	eq(reason, "not_your_turn")
+
+	local engine2 = newFight(1)
+	engine2.player.hp = 1
+	engine2:endTurn()
+	eq(engine2.phase, "Lost", "lost")
+end)
+
+test("the enemy never uses the same move 3 turns in a row", function()
+	for seed = 1, 200 do
+		local engine = newFight(seed)
+		engine.player.hp = 100000
+		for _ = 1, 30 do
+			engine:endTurn()
+		end
+		local history = engine.enemies[1].history
+		for i = 3, #history do
+			assert(not (history[i] == history[i - 1] and history[i] == history[i - 2]), "3 in a row at seed " .. seed)
+		end
+	end
+end)
+
+test("same seed + same actions = same fight (replays and saves)", function()
+	local function play(seed)
+		local engine = newFight(seed)
+		local log = {}
+		for _ = 1, 12 do
+			while not engine:isOver() and engine.phase == "PlayerTurn" do
+				local played = false
+				for _, card in engine.hand do
+					if engine:playCard(card.uid, 1) then
+						played = true
+						break
+					end
+				end
+				if not played then
+					break
+				end
+			end
+			if engine:isOver() then
+				break
+			end
+			engine:endTurn()
+			table.insert(log, Harness.serialize(engine:snapshot()))
+		end
+		return table.concat(log, "|")
+	end
+	eq(play(77), play(77), "replay")
+	assert(play(77) ~= play(78), "different seeds should differ")
+end)
+
+test("10,000 random actions: every card stays in exactly one zone", function()
+	local actions = 0
+	local seed = 1
+	while actions < 10000 do
+		local engine = newFight(seed, {
+			"bit_strike", "bit_strike", "firewall", "firewall", "packet_burst",
+			"ping", "malware_drip", "cache_dump", "lag_spike", "overclock_core",
+		})
+		local expected = zoneSignature(engine)
+		local rng = Rng.new(seed * 7)
+		while not engine:isOver() and actions < 10000 do
+			actions += 1
+			if #engine.hand == 0 or rng:nextInteger(1, 6) == 1 then
+				engine:endTurn()
+			else
+				local card = engine.hand[rng:nextInteger(1, #engine.hand)]
+				engine:playCard(card.uid, rng:nextInteger(0, 2)) -- includes bad targets on purpose
+			end
+			eq(zoneSignature(engine), expected, "zones after action " .. actions)
+			assert(engine.player.ram >= 0, "negative RAM")
+			eq(#engine.limbo, 0, "limbo empty")
+		end
+		seed += 1
+	end
+end)
+
+print("RNG")
+
+test("shuffle is uniform (chi-square over 24,000 shuffles of 4 cards)", function()
+	local rng = Rng.new(12345)
+	local counts = {}
+	for _ = 1, 24000 do
+		local deck = { "a", "b", "c", "d" }
+		rng:shuffle(deck)
+		local key = table.concat(deck)
+		counts[key] = (counts[key] or 0) + 1
+	end
+	local orders, chi = 0, 0
+	for _, count in counts do
+		orders += 1
+		chi += (count - 1000) ^ 2 / 1000
+	end
+	eq(orders, 24, "all 24 orders seen")
+	assert(chi < 41.6, "biased shuffle, chi-square = " .. chi)
+end)
+
+test("nextInteger covers both ends", function()
+	local rng = Rng.new(5)
+	local seen = {}
+	for _ = 1, 1000 do
+		seen[rng:nextInteger(1, 3)] = true
+	end
+	assert(seen[1] and seen[2] and seen[3] and not seen[0] and not seen[4], "range")
+end)
+
+print("Balance (greedy bot, starter deck vs Pixel Pest)")
+
+test("starter deck beats Pixel Pest in a sensible number of turns", function()
+	local wins, totalTurns, totalHpLost, fights = 0, 0, 0, 500
+	for seed = 1, fights do
+		local engine = newFight(seed)
+		local startHp = engine.player.hp
+		while not engine:isOver() do
+			-- greedy: Packet Burst first, then attacks, block only if the enemy attacks
+			local enemy = engine.enemies[1]
+			local incoming = (enemy.intent and enemy.intent.damage or 0) * (enemy.intent and enemy.intent.hits or 1)
+			local progress = true
+			while progress and engine.phase == "PlayerTurn" do
+				progress = false
+				local order = { "packet_burst", "bit_strike", "firewall" }
+				if incoming > engine.player.block + 6 then
+					order = { "firewall", "packet_burst", "bit_strike" }
+				end
+				for _, cardId in order do
+					local card = findInHand(engine, cardId)
+					if card and engine:playCard(card.uid, enemy.uid) then
+						progress = true
+						break
+					end
+				end
+			end
+			if engine:isOver() then
+				break
+			end
+			engine:endTurn()
+			if engine.turn > 50 then
+				break
+			end
+		end
+		if engine.phase == "Won" then
+			wins += 1
+		end
+		totalTurns += engine.turn
+		totalHpLost += startHp - engine.player.hp
+	end
+	print(string.format("        win rate %d%%, avg %.1f turns, avg HP lost %.1f of 70",
+		wins / fights * 100, totalTurns / fights, totalHpLost / fights))
+	assert(wins / fights > 0.95, "first enemy should almost always lose to the starter deck")
+end)
+
+print(`\n{passed} passed, {failed} failed`)
+if failed > 0 then
+	local process = require("@lune/process")
+	process.exit(1)
+end

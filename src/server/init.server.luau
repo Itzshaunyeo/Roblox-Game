@@ -1,4 +1,7 @@
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Hello = require(ReplicatedStorage.Shared.Hello)
+-- Server (Script) — ServerScriptService.Server
+-- The only server Script. It starts each system's ModuleScript in order.
 
-print(Hello.greet("server"))
+local CombatService = require(script.Combat.CombatService)
+
+CombatService.init()
+print("[Glitch Dungeon] server ready")
