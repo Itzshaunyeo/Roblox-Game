@@ -50,6 +50,13 @@ Effects.ops = {
 		engine:heal(ctx.source, effect.amount)
 	end,
 
+	-- Enemy-only: permanently delete a random card in the player's draw pile from the run.
+	DeleteCard = function(engine, effect, ctx)
+		for _ = 1, effect.amount or 1 do
+			engine:deleteRandomCard()
+		end
+	end,
+
 	LoseHp = function(engine, effect, ctx)
 		engine:loseHp(ctx.source, effect.amount)
 	end,

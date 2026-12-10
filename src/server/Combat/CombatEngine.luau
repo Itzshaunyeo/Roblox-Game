@@ -84,6 +84,7 @@ function CombatEngine.new(defs, options)
 	end
 
 	self.drawPile, self.hand, self.limbo, self.discardPile, self.exhaustPile = {}, {}, {}, {}, {}
+	self.deletedPile = {} -- cards The Antivirus deleted: gone for the rest of the run
 	for _, entry in options.deck do
 		local instance = if type(entry) == "string" then { cardId = entry } else table.clone(entry)
 		assert(defs.cards[instance.cardId], `unknown card id {instance.cardId}`)
@@ -221,8 +222,10 @@ function CombatEngine:applyStatus(target, statusId: string, amount: number)
 end
 
 -- Start of a fighter's turn: Block clears, then tick statuses like Virus.
-function CombatEngine:startOfTurn(fighter)
-	fighter.block = 0
+function CombatEngine:startOfTurn(fighter, keepBlock: boolean?)
+	if not keepBlock then
+		fighter.block = 0
+	end
 	local statuses = self.defs.statuses
 	for _, statusId in self:sortedStatusIds(fighter) do
 		local def = statuses[statusId]
@@ -315,6 +318,19 @@ local function removeByUid(list, uid: number)
 	return nil
 end
 
+-- The Antivirus: delete a random card from the draw pile (or discard pile if the draw pile is empty).
+function CombatEngine:deleteRandomCard()
+	local pile = if #self.drawPile > 0 then self.drawPile else self.discardPile
+	if #pile == 0 then
+		return
+	end
+	local card = table.remove(pile, self.aiRng:nextInteger(1, #pile))
+	card.deleted = true
+	table.insert(self.deletedPile, card)
+	local def = self:resolveCard(card)
+	self:pushEvent({ type = "Deleted", uid = card.uid, cardId = card.cardId, name = def.name })
+end
+
 -- Returns true, or false and a short reason. Nothing changes unless it returns true.
 function CombatEngine:playCard(cardUid: number, targetUid: number?): (boolean, string?)
 	if self.phase ~= "PlayerTurn" then
@@ -395,7 +411,8 @@ function CombatEngine:startPlayerTurn()
 	self.turn += 1
 	self.phase = "PlayerTurn"
 	self.effectsThisAction = 0
-	self:startOfTurn(self.player)
+	-- Turn 1 keeps Block gained before the fight started (relics like shield.cfg).
+	self:startOfTurn(self.player, self.turn == 1)
 	if self:isOver() then
 		return
 	end
@@ -581,6 +598,7 @@ function CombatEngine:snapshot()
 		enemies = enemies,
 		hand = hand,
 		drawCount = #self.drawPile,
+		deletedCount = #self.deletedPile,
 		discardCount = #self.discardPile,
 		exhaustCount = #self.exhaustPile,
 	}
@@ -589,7 +607,7 @@ end
 -- Every card instance in every zone.
 function CombatEngine:allCardInstances()
 	local all = {}
-	for _, zone in { self.drawPile, self.hand, self.limbo, self.discardPile, self.exhaustPile } do
+	for _, zone in { self.drawPile, self.hand, self.limbo, self.discardPile, self.exhaustPile, self.deletedPile } do
 		for _, card in zone do
 			table.insert(all, card)
 		end
@@ -600,7 +618,7 @@ end
 -- Every card uid in every zone. Used by tests to prove no card is lost or duplicated.
 function CombatEngine:allCardUids(): { number }
 	local uids = {}
-	for _, zone in { self.drawPile, self.hand, self.limbo, self.discardPile, self.exhaustPile } do
+	for _, zone in { self.drawPile, self.hand, self.limbo, self.discardPile, self.exhaustPile, self.deletedPile } do
 		for _, card in zone do
 			table.insert(uids, card.uid)
 		end

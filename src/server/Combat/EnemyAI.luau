@@ -4,12 +4,15 @@
 -- that gives readable behaviour):
 --   1. Turn 1 uses ai.firstMove if the enemy has one.
 --   2. A move is never used more than ai.maxRepeat turns in a row.
--- Bosses with phases can later swap in their own picker by adding ai.pattern or ai.script.
+-- Or, with ai.pattern, a fixed loop of moves (bosses and The Antivirus: learnable patterns).
 
 local EnemyAI = {}
 
 function EnemyAI.chooseMove(enemyDef, history: { string }, rng): string
 	local ai = enemyDef.ai
+	if ai.pattern then
+		return ai.pattern[(#history % #ai.pattern) + 1]
+	end
 	if #history == 0 and ai.firstMove then
 		return ai.firstMove
 	end

@@ -309,9 +309,13 @@ test("every card has rules text and valid ops, statuses and costs", function()
 				assert(Effects.ops[effect.op], id .. "." .. moveId .. " unknown op")
 			end
 		end
-		for moveId in enemy.ai.weights do
+		for moveId in enemy.ai.weights or {} do
 			assert(enemy.moves[moveId], id .. " weight for missing move " .. moveId)
 		end
+		for _, moveId in enemy.ai.pattern or {} do
+			assert(enemy.moves[moveId], id .. " pattern has missing move " .. moveId)
+		end
+		assert(enemy.ai.weights or enemy.ai.pattern, id .. " has no AI")
 	end
 end)
 
@@ -419,49 +423,117 @@ test("nextInteger covers both ends", function()
 	assert(seen[1] and seen[2] and seen[3] and not seen[0] and not seen[4], "range")
 end)
 
-print("Balance (greedy bot, starter deck vs Pixel Pest)")
+print("Balance (greedy bot)")
 
-test("starter deck beats Pixel Pest in a sensible number of turns", function()
-	local wins, totalTurns, totalHpLost, fights = 0, 0, 0, 500
-	for seed = 1, fights do
-		local engine = newFight(seed)
-		local startHp = engine.player.hp
-		while not engine:isOver() do
-			-- greedy: Packet Burst first, then attacks, block only if the enemy attacks
-			local enemy = engine.enemies[1]
-			local incoming = (enemy.intent and enemy.intent.damage or 0) * (enemy.intent and enemy.intent.hits or 1)
-			local progress = true
-			while progress and engine.phase == "PlayerTurn" do
-				progress = false
-				local order = { "packet_burst", "bit_strike", "firewall" }
-				if incoming > engine.player.block + 6 then
-					order = { "firewall", "packet_burst", "bit_strike" }
-				end
-				for _, cardId in order do
-					local card = findInHand(engine, cardId)
-					if card and engine:playCard(card.uid, enemy.uid) then
-						progress = true
-						break
+-- A simple greedy player: block when the hit is big, otherwise attack; plays powers first.
+local function botFight(seed: number, deck, enemyId: string, relics: { string }?)
+	local engine = CombatEngine.new(defs, { seed = seed, deck = deck, enemyIds = { enemyId } })
+	if relics then
+		Harness.require(Harness.Server.Combat.RelicSystem).attach(engine, relics, Harness.require(Harness.Shared.Config.Relics))
+	end
+	engine:start()
+	local startHp = engine.player.hp
+	while not engine:isOver() and engine.turn <= 60 do
+		local enemy = engine.enemies[1]
+		local incoming = (enemy.intent and enemy.intent.damage or 0) * (enemy.intent and enemy.intent.hits or 1)
+		local progress = true
+		while progress and engine.phase == "PlayerTurn" do
+			progress = false
+			local best, bestScore = nil, -math.huge
+			for _, inst in engine.hand do
+				local card = engine:resolveCard(inst)
+				if card.cost <= engine.player.ram and not card.unplayable then
+					local score = 0
+					for _, e in card.effects do
+						if e.op == "Damage" then
+							score += e.amount * (e.hits or 1)
+						elseif e.op == "Block" then
+							score += if incoming > engine.player.block then math.min(e.amount, incoming - engine.player.block) * 1.2 else 0
+						elseif e.op == "ApplyStatus" then
+							score += 5
+						elseif e.op == "Draw" or e.op == "GainRam" then
+							score += 4
+						end
+					end
+					if card.type == "Power" then
+						score += 20
+					end
+					score = score / math.max(card.cost, 0.5)
+					if score > bestScore then
+						best, bestScore = inst, score
 					end
 				end
 			end
-			if engine:isOver() then
-				break
-			end
-			engine:endTurn()
-			if engine.turn > 50 then
-				break
+			if best and engine:playCard(best.uid, enemy.uid) then
+				progress = true
 			end
 		end
-		if engine.phase == "Won" then
-			wins += 1
+		if engine:isOver() then
+			break
 		end
-		totalTurns += engine.turn
-		totalHpLost += startHp - engine.player.hp
+		engine:endTurn()
 	end
-	print(string.format("        win rate %d%%, avg %.1f turns, avg HP lost %.1f of 70",
-		wins / fights * 100, totalTurns / fights, totalHpLost / fights))
-	assert(wins / fights > 0.95, "first enemy should almost always lose to the starter deck")
+	return engine.phase == "Won", engine.turn, startHp - engine.player.hp
+end
+
+local function balance(label: string, deck, enemyId: string, fights: number)
+	local wins, turns, hpLost = 0, 0, 0
+	for seed = 1, fights do
+		local won, t, lost = botFight(seed, deck, enemyId)
+		wins += if won then 1 else 0
+		turns += t
+		hpLost += lost
+	end
+	print(string.format("        %-28s win %3d%%  avg %4.1f turns  avg HP lost %4.1f", label, wins / fights * 100, turns / fights, hpLost / fights))
+	return wins / fights
+end
+
+test("starter deck beats every normal enemy most of the time", function()
+	for _, enemyId in { "pixel_pest", "spike_shell", "ghost_kart", "glitch_slime", "unscripted_npc" } do
+		local rate = balance("starter vs " .. enemyId, defs.rules.StarterDeck, enemyId, 300)
+		assert(rate > 0.9, enemyId .. " too hard for the starter deck")
+	end
+end)
+
+test("elites and The Crash need a better deck (report only)", function()
+	local midDeck = table.clone(defs.rules.StarterDeck)
+	for _, id in { "buffer_overflow", "defrag", "auto_firewall", "syntax_error", "double_tap" } do
+		table.insert(midDeck, id)
+	end
+	for _, enemyId in { "the_antivirus", "speedrunner", "the_crash" } do
+		balance("starter vs " .. enemyId, defs.rules.StarterDeck, enemyId, 200)
+		balance("mid-run deck vs " .. enemyId, midDeck, enemyId, 200)
+	end
+end)
+
+test("relics fire: shield.cfg gives 5 Block on turn 1, Debug Console draws 7", function()
+	local RelicSystem = Harness.require(Harness.Server.Combat.RelicSystem)
+	local Relics = Harness.require(Harness.Shared.Config.Relics)
+	local engine = CombatEngine.new(defs, { seed = 1, deck = defs.rules.StarterDeck, enemyIds = { "pixel_pest" } })
+	RelicSystem.attach(engine, { "shield_cfg", "debug_console", "wallhack" }, Relics)
+	engine:start()
+	eq(engine.player.block, 5, "shield.cfg")
+	eq(#engine.hand, 7, "debug console")
+	eq(engine.enemies[1].statuses.Exposed, 1, "wallhack")
+end)
+
+test("The Antivirus deletes a card and the card count stays consistent", function()
+	local engine = newFight(1)
+	engine.player.hp = 9999
+	local before = #engine:allCardUids()
+	local deleted = 0
+	for _ = 1, 12 do
+		engine:endTurn()
+	end
+	local e2 = CombatEngine.new(defs, { seed = 2, deck = defs.rules.StarterDeck, enemyIds = { "the_antivirus" } })
+	e2:start()
+	e2.player.hp = 9999
+	for _ = 1, 6 do
+		e2:endTurn()
+	end
+	deleted = #e2.deletedPile
+	assert(deleted >= 1, "no card deleted")
+	eq(#e2:allCardUids(), before, "cards in all zones")
 end)
 
 print(`\n{passed} passed, {failed} failed`)

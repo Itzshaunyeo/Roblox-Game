@@ -65,7 +65,7 @@ function Feel.glitchBurst(layer: GuiObject, text: string, color: Color3)
 	banner.Name = "GlitchBanner"
 	banner.BackgroundTransparency = 1
 	banner.AnchorPoint = Vector2.new(0.5, 0.5)
-	banner.Position = UDim2.fromScale(0.5, 0.42)
+	banner.Position = UDim2.fromScale(0.5, 0.5)
 	banner.Size = UDim2.fromScale(0.6, 0.09)
 	banner.Font = Enum.Font.Arcade
 	banner.TextScaled = true
@@ -91,7 +91,7 @@ function Feel.glitchBurst(layer: GuiObject, text: string, color: Color3)
 	local flicker = { color, Color3.new(1, 1, 1), Color3.fromRGB(255, 0, 170), Color3.fromRGB(0, 255, 230) }
 	task.spawn(function()
 		for step = 1, 16 do
-			banner.Position = UDim2.new(0.5, math.random(-14, 14), 0.42, math.random(-6, 6))
+			banner.Position = UDim2.new(0.5, math.random(-14, 14), 0.5, math.random(-6, 6))
 			banner.TextColor3 = flicker[math.random(1, #flicker)]
 			banner.TextTransparency = if step % 4 == 0 then 0.7 else 0
 			for _, bar in bars do
@@ -103,7 +103,7 @@ function Feel.glitchBurst(layer: GuiObject, text: string, color: Color3)
 		for _, bar in bars do
 			bar:Destroy()
 		end
-		banner.Position = UDim2.fromScale(0.5, 0.42)
+		banner.Position = UDim2.fromScale(0.5, 0.5)
 		banner.TextColor3 = color
 		task.wait(0.6)
 		Feel.tween(banner, 0.3, { TextTransparency = 1, TextStrokeTransparency = 1 })
