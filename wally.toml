@@ -1,0 +1,10 @@
+[package]
+name = "itzshaunyeo/roblox-game"
+version = "0.1.0"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+
+[dependencies]
+# Example: Promise = "evaera/promise@4.0.0"
+
+[server-dependencies]
