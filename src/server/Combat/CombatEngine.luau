@@ -499,6 +499,13 @@ end
 
 function CombatEngine:snapshot()
 	local resolver = self.defs.resolver
+	-- Show real damage numbers on cards (against the first living enemy).
+	local aimAt = self:aliveEnemies()[1]
+	local damageFor = if aimAt
+		then function(amount: number): number
+			return self:calculateDamage(self.player, aimAt, amount)
+		end
+		else nil
 	local hand = {}
 	for _, instance in self.hand do
 		local card = self:resolveCard(instance)
@@ -511,7 +518,7 @@ function CombatEngine:snapshot()
 			cost = card.cost,
 			target = card.target,
 			mutation = card.mutation,
-			description = resolver.describe(card, self.defs.statuses),
+			description = resolver.describe(card, self.defs.statuses, if card.target == "Enemy" then damageFor else nil),
 			keywords = resolver.keywords(card),
 			playable = self.phase == "PlayerTurn" and not card.unplayable and card.cost <= self.player.ram,
 		})

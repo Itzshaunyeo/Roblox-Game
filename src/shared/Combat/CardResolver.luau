@@ -37,13 +37,16 @@ function CardResolver.resolve(cards, cardId: string, upgraded: boolean?, mutatio
 	return card
 end
 
-local function describeEffect(effect, statuses): string
+local function describeEffect(effect, statuses, damageFor): string
 	local op = effect.op
 	if op == "Damage" then
+		-- damageFor (optional) turns the printed number into the real one after Overclock,
+		-- Lagged, Exposed and so on, so the card always tells the truth in a fight.
+		local amount = if damageFor then damageFor(effect.amount) else effect.amount
 		if effect.hits and effect.hits > 1 then
-			return `Deal {effect.amount} damage {effect.hits} times.`
+			return `Deal {amount} damage {effect.hits} times.`
 		end
-		return `Deal {effect.amount} damage.`
+		return `Deal {amount} damage.`
 	elseif op == "Block" then
 		return `Gain {effect.amount} Block.`
 	elseif op == "ApplyStatus" then
@@ -64,13 +67,13 @@ local function describeEffect(effect, statuses): string
 end
 
 -- Rules text for a resolved card.
-function CardResolver.describe(card, statuses): string
+function CardResolver.describe(card, statuses, damageFor: ((number) -> number)?): string
 	if card.description then
 		return card.description
 	end
 	local parts = {}
 	for _, effect in card.effects do
-		local text = describeEffect(effect, statuses)
+		local text = describeEffect(effect, statuses, damageFor)
 		if text ~= "" then
 			table.insert(parts, text)
 		end

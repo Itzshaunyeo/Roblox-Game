@@ -263,6 +263,46 @@ test("10,000 random actions: every card stays in exactly one zone", function()
 	end
 end)
 
+test("card text shows the real damage (Exposed enemy: Bit Strike says 9)", function()
+	local engine = newFight(1, { "bit_strike", "bit_strike", "bit_strike", "bit_strike", "bit_strike" })
+	engine:applyStatus(engine.enemies[1], "Exposed", 1)
+	local snap = engine:snapshot()
+	eq(snap.hand[1].description, "Deal 9 damage.", "description")
+end)
+
+test("the snapshot never reveals the draw pile order", function()
+	local snap = newFight(1):snapshot()
+	eq(snap.drawPile, nil, "drawPile")
+	eq(type(snap.drawCount), "number", "drawCount")
+end)
+
+test("every card has rules text and valid ops, statuses and costs", function()
+	local Effects = defs.effects
+	for id, _ in defs.cards do
+		for _, form in { { false, nil }, { true, nil }, { false, "Overclocked" }, { false, "Scrambled" }, { false, "Corrupted" } } do
+			local card = defs.resolver.resolve(defs.cards, id, form[1], form[2])
+			assert(card.cost >= 0, id .. " cost")
+			assert(#defs.resolver.describe(card, defs.statuses) > 0, id .. " has no text")
+			for _, effect in card.effects do
+				assert(Effects.ops[effect.op], id .. " unknown op " .. tostring(effect.op))
+				if effect.op == "ApplyStatus" then
+					assert(defs.statuses[effect.status], id .. " unknown status " .. tostring(effect.status))
+				end
+			end
+		end
+	end
+	for id, enemy in defs.enemies do
+		for moveId, move in enemy.moves do
+			for _, effect in move.effects do
+				assert(Effects.ops[effect.op], id .. "." .. moveId .. " unknown op")
+			end
+		end
+		for moveId in enemy.ai.weights do
+			assert(enemy.moves[moveId], id .. " weight for missing move " .. moveId)
+		end
+	end
+end)
+
 print("RNG")
 
 test("shuffle is uniform (chi-square over 24,000 shuffles of 4 cards)", function()

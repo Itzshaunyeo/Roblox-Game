@@ -304,7 +304,8 @@ function CombatUI:render(snapshot, events)
 		self.enemyName.Text = string.upper(enemy.name)
 		setBar(self.enemyHp, enemy.hp, enemy.maxHp)
 		self.enemyBlock.Text = if enemy.block > 0 then `🛡 {enemy.block}` else ""
-		self.enemyStatuses.Text = statusText(enemy.statuses)
+		self.enemyStatuses.Text = if enemy.hp > 0 then statusText(enemy.statuses) else ""
+		self.enemyBlock.Text = if enemy.hp > 0 then self.enemyBlock.Text else ""
 		self.enemyButton.Visible = enemy.hp > 0
 		local intent = enemy.intent
 		if intent and enemy.hp > 0 then
@@ -331,7 +332,10 @@ function CombatUI:render(snapshot, events)
 		end
 	end
 	-- Let the enemy's hit land before the new hand flies in.
-	if enemyActed and previous then
+	local over = snapshot.phase == "Won" or snapshot.phase == "Lost"
+	if over then
+		self:renderHand({}, events) -- fight is over: the hand goes away
+	elseif enemyActed and previous then
 		self:renderHand({}, nil)
 		task.delay(0.7, function()
 			if self.snapshot == snapshot then
@@ -529,7 +533,6 @@ function CombatUI:layoutHand(instant: boolean)
 		return
 	end
 	local size = self.hand.AbsoluteSize
-	self.hand:SetAttribute("DebugLayout", `{size.X}x{size.Y} n={count} at {os.clock()}`)
 	local cardHeight = math.min(size.Y * 0.9, size.X * 0.3)
 	local cardWidth = cardHeight * 0.72
 	local spacing = math.min(cardWidth * 1.02, (size.X - cardWidth) / math.max(count - 1, 1))

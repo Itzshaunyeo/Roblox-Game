@@ -1,6 +1,6 @@
-# Roblox-Game
+# Glitch Dungeon (Roblox-Game)
 
-A Roblox game built with [Rojo](https://rojo.space) and [Wally](https://wally.run).
+An original roguelike deckbuilder for Roblox, built with [Rojo](https://rojo.space) and [Wally](https://wally.run).
 
 ## Setup
 
@@ -10,6 +10,15 @@ A Roblox game built with [Rojo](https://rojo.space) and [Wally](https://wally.ru
 4. Run `rojo serve`, open a place in Studio, and click **Connect** in the Rojo plugin.
 
 To build a place file without Studio: `rojo build -o Game.rbxlx`.
+
+No Rojo? Paste `build/StudioInstaller.luau` into Studio's Command Bar and press Run. It creates the
+same scripts. Rebuild it after changing `src/` with `python tools/build_studio_installer.py > build/StudioInstaller.luau`.
+
+The design, every script's Studio location and how to add cards: [docs/GlitchDungeon.md](docs/GlitchDungeon.md).
+
+## Tests
+
+Rules tests run outside Roblox with [Lune](https://lune-org.github.io/docs): `lune run tests/combat.spec.luau`.
 
 ## Layout
 
