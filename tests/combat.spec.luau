@@ -7,6 +7,16 @@ local defs = Harness.defs()
 local CombatEngine = Harness.require(Harness.Server.Combat.CombatEngine)
 local Rng = Harness.require(Harness.Server.Combat.Rng)
 
+local GlitchSystem = Harness.require(Harness.Server.Combat.GlitchSystem)
+local GlitchConfig = Harness.require(Harness.Shared.Config.Glitch)
+
+local function glitchFight(seed, deck)
+	local engine = CombatEngine.new(defs, { seed = seed, deck = deck, enemyIds = { "pixel_pest" } })
+	GlitchSystem.attach(engine, GlitchConfig)
+	engine:start()
+	return engine
+end
+
 local passed, failed = 0, 0
 local function test(name: string, fn)
 	local ok, err = pcall(fn)
@@ -241,10 +251,12 @@ test("10,000 random actions: every card stays in exactly one zone", function()
 	local actions = 0
 	local seed = 1
 	while actions < 10000 do
-		local engine = newFight(seed, {
-			"bit_strike", "bit_strike", "firewall", "firewall", "packet_burst",
-			"ping", "malware_drip", "cache_dump", "lag_spike", "overclock_core",
-		})
+		local allCards = {}
+		for id in defs.cards do
+			table.insert(allCards, id)
+		end
+		table.sort(allCards)
+		local engine = glitchFight(seed, allCards) -- every card, with glitching on
 		local expected = zoneSignature(engine)
 		local rng = Rng.new(seed * 7)
 		while not engine:isOver() and actions < 10000 do
@@ -301,6 +313,81 @@ test("every card has rules text and valid ops, statuses and costs", function()
 			assert(enemy.moves[moveId], id .. " weight for missing move " .. moveId)
 		end
 	end
+end)
+
+print("Glitch mutations")
+
+test("about 20% of plays glitch, split about 45/35/20", function()
+	local counts = { Overclocked = 0, Scrambled = 0, Corrupted = 0 }
+	local plays = 0
+	for seed = 1, 4000 do
+		local engine = glitchFight(seed, { "firewall", "firewall", "firewall", "firewall", "firewall" })
+		engine.player.ram = 99
+		local card = engine.hand[1]
+		assert(engine:playCard(card.uid))
+		plays += 1
+		if card.mutation then
+			counts[card.mutation] += 1
+		end
+	end
+	local total = counts.Overclocked + counts.Scrambled + counts.Corrupted
+	local rate = total / plays
+	assert(rate > 0.17 and rate < 0.23, "glitch rate " .. rate)
+	assert(math.abs(counts.Overclocked / total - 0.45) < 0.05, "overclocked share")
+	assert(math.abs(counts.Corrupted / total - 0.20) < 0.05, "corrupted share")
+	print(string.format("        rate %.1f%%: Overclocked %d, Scrambled %d, Corrupted %d", rate * 100, counts.Overclocked, counts.Scrambled, counts.Corrupted))
+end)
+
+test("a glitched card keeps its form and patched cards never glitch", function()
+	for seed = 1, 300 do
+		local engine = glitchFight(seed, {
+			{ cardId = "firewall", mutation = "Scrambled" }, { cardId = "firewall", patched = true },
+			{ cardId = "firewall", patched = true }, { cardId = "firewall", patched = true }, { cardId = "firewall", patched = true },
+		})
+		engine.player.ram = 99
+		for _, card in table.clone(engine.hand) do
+			assert(engine:playCard(card.uid))
+			if card.patched then
+				eq(card.mutation, nil, "patched card glitched")
+			else
+				eq(card.mutation, "Scrambled", "form changed")
+			end
+		end
+	end
+end)
+
+test("the card that wins the fight can still glitch before CombatEnd hooks run", function()
+	local found = false
+	for seed = 1, 200 do
+		local engine = glitchFight(seed, { "bit_strike", "bit_strike", "bit_strike", "bit_strike", "bit_strike" })
+		local seenAtEnd = nil
+		engine:on("CombatEnd", function()
+			seenAtEnd = engine.discardPile[#engine.discardPile].mutation
+		end)
+		engine.enemies[1].hp = 1
+		local card = engine.hand[1]
+		assert(engine:playCard(card.uid, 1))
+		eq(engine.phase, "Won")
+		eq(seenAtEnd, card.mutation, "hook saw the final form")
+		if card.mutation then
+			found = true
+		end
+	end
+	assert(found, "no seed glitched the winning card")
+end)
+
+test("powers: Auto Firewall gives Block and Self-Repair heals every turn", function()
+	local engine = newFight(1, { "auto_firewall", "self_repair", "firewall", "firewall", "firewall" })
+	engine.player.hp = 50
+	engine.player.ram = 99
+	assert(engine:playCard(findInHand(engine, "auto_firewall").uid))
+	assert(engine:playCard(findInHand(engine, "self_repair").uid))
+	eq(#engine.exhaustPile, 2, "powers exhaust")
+	engine.enemies[1].nextMove = "hunker"
+	engine:refreshIntents()
+	engine:endTurn()
+	eq(engine.player.block, 4, "auto firewall block")
+	eq(engine.player.hp, 52, "self-repair heal")
 end)
 
 print("RNG")

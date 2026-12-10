@@ -15,7 +15,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
 local Feel = require(script.Parent.Feel)
-local Statuses = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Statuses"))
+local ConfigFolder = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
+local Statuses = require(ConfigFolder:WaitForChild("Statuses"))
+local Glitch = require(ConfigFolder:WaitForChild("Glitch"))
 
 local CombatUI = {}
 
@@ -51,6 +53,9 @@ local KEYWORD_TEXT = {
 }
 for id, status in Statuses do
 	KEYWORD_TEXT[id] = status.name .. ": " .. string.gsub(status.description, "{amount}", "X")
+end
+for form, text in Glitch.Descriptions do
+	KEYWORD_TEXT[form] = text
 end
 
 local ERROR_TEXT = {
@@ -352,6 +357,8 @@ function CombatUI:render(snapshot, events)
 				return
 			end
 			self.endTitle.Text = if snapshot.phase == "Won" then "THREAT DELETED" else "BYTE CRASHED"
+			-- Winning keeps your (glitched) deck for the next fight; losing starts a new run.
+			self.againButton.Text = if snapshot.phase == "Won" then "NEXT FIGHT" else "NEW RUN"
 			self.endTitle.TextColor3 = if snapshot.phase == "Won" then COLORS.ram else COLORS.hp
 			self.endScreen.Visible = true
 		end)
@@ -378,6 +385,15 @@ function CombatUI:playEvents(events)
 			if event.blocked > 0 then
 				Feel.floatText(self.root, target, `🛡{event.blocked}`, COLORS.block)
 			end
+		elseif event.type == "Heal" then
+			Feel.floatText(self.root, self:fighterFrame(event.target), `+{event.amount}`, COLORS.ram)
+		elseif event.type == "Glitch" then
+			task.delay(0.25, function()
+				Feel.glitchBurst(self.root, `{string.upper(event.name)} GLITCHED: {string.upper(event.mutation)}`,
+					COLORS[event.mutation] or COLORS.text)
+				Feel.flash(self.discardPile, COLORS[event.mutation])
+				Feel.addTrauma(0.35)
+			end)
 		elseif event.type == "Block" then
 			Feel.floatText(self.root, self:fighterFrame(event.target), `+{event.amount} 🛡`, COLORS.block)
 		elseif event.type == "Status" then
@@ -434,9 +450,9 @@ function CombatUI:makeCard(data)
 	make("Frame", { Name = "Art", Position = UDim2.fromScale(0.08, 0.27), Size = UDim2.fromScale(0.84, 0.3),
 		BackgroundColor3 = typeColor, BackgroundTransparency = 0.6, ZIndex = 2, Parent = card }, { corner(4),
 		label({ Name = "TypeLabel", Size = UDim2.fromScale(1, 1), Text = string.upper(data.type), TextTransparency = 0.3, ZIndex = 3 }) })
-	label({ Name = "Description", Position = UDim2.fromScale(0.08, 0.6), Size = UDim2.fromScale(0.84, 0.36), Font = Enum.Font.Code,
+	label({ Name = "Description", Position = UDim2.fromScale(0.08, 0.59), Size = UDim2.fromScale(0.84, 0.31), Font = Enum.Font.Code,
 		TextWrapped = true, ZIndex = 2, Parent = card }, { make("UITextSizeConstraint", { MaxTextSize = 18 }) })
-	label({ Name = "Mutation", Position = UDim2.fromScale(0, 0.92), Size = UDim2.fromScale(1, 0.08), Text = "", ZIndex = 3, Parent = card })
+	label({ Name = "Mutation", Position = UDim2.fromScale(0.05, 0.9), Size = UDim2.fromScale(0.9, 0.08), Text = "", ZIndex = 3, Parent = card })
 
 	card.MouseEnter:Connect(function()
 		self.hoverUid = data.uid
@@ -463,6 +479,10 @@ function CombatUI:updateCard(card, data)
 	card.Description.Text = data.description
 	card.Mutation.Text = if data.mutation then string.upper(data.mutation) else ""
 	card.Mutation.TextColor3 = COLORS[data.mutation or ""] or COLORS.text
+	local border = card:FindFirstChildOfClass("UIStroke")
+	if border then
+		border.Color = if data.mutation then COLORS[data.mutation] else (COLORS[data.type] or COLORS.Skill)
+	end
 	card.BackgroundColor3 = if data.playable then COLORS.panel else Color3.fromRGB(30, 28, 36)
 	card.Cost.TextColor3 = if data.playable then COLORS.ram else COLORS.hp
 end

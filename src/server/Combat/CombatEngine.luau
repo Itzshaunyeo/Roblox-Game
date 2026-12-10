@@ -43,6 +43,7 @@ function CombatEngine.new(defs, options)
 	self.rules = defs.rules
 	self.deckRng = Rng.new(options.seed)
 	self.aiRng = Rng.new(options.seed * 31 + 7)
+	self.glitchRng = Rng.new(options.seed * 17 + 3)
 	self.hooks = {}
 	self.events = {}
 	self.effectsThisAction = 0
@@ -194,6 +195,14 @@ function CombatEngine:loseHp(target, amount: number)
 	self:checkEnd()
 end
 
+function CombatEngine:heal(target, amount: number)
+	local healed = math.min(amount, target.maxHp - target.hp)
+	if healed > 0 then
+		target.hp += healed
+		self:pushEvent({ type = "Heal", target = target.uid, amount = healed })
+	end
+end
+
 function CombatEngine:gainBlock(target, amount: number)
 	target.block += amount
 	self:pushEvent({ type = "Block", target = target.uid, amount = amount })
@@ -223,6 +232,22 @@ function CombatEngine:startOfTurn(fighter)
 			if def.decay == "AfterTick" then
 				self:decayStatus(fighter, statusId)
 			end
+			if self:isOver() then
+				return
+			end
+		end
+		if def.onTurnStart and stacks and stacks > 0 then
+			-- Powers like Auto Firewall: run the status's effects, with amount = "stacks"
+			-- meaning "as many as this status has".
+			local effects = {}
+			for _, effect in def.onTurnStart do
+				local copy = table.clone(effect)
+				if copy.amount == "stacks" then
+					copy.amount = stacks
+				end
+				table.insert(effects, copy)
+			end
+			self.defs.effects.resolve(self, effects, { source = fighter, target = fighter })
 			if self:isOver() then
 				return
 			end
@@ -350,6 +375,7 @@ function CombatEngine:playCard(cardUid: number, targetUid: number?): (boolean, s
 
 	self:emit("CardPlayed", { instance = instance, card = card })
 	self:refreshIntents()
+	self:flushEnd()
 	return true
 end
 
@@ -362,6 +388,7 @@ function CombatEngine:start()
 		self:chooseIntent(enemy)
 	end
 	self:startPlayerTurn()
+	self:flushEnd()
 end
 
 function CombatEngine:startPlayerTurn()
@@ -400,6 +427,7 @@ function CombatEngine:endTurn(): (boolean, string?)
 		end
 	end
 	if self:isOver() then
+		self:flushEnd()
 		return true
 	end
 	self:emit("EnemyTurnEnd", { turn = self.turn })
@@ -407,6 +435,7 @@ function CombatEngine:endTurn(): (boolean, string?)
 		self:chooseIntent(enemy)
 	end
 	self:startPlayerTurn()
+	self:flushEnd()
 	return true
 end
 
@@ -468,7 +497,16 @@ function CombatEngine:checkEnd()
 		table.insert(self.discardPile, table.remove(self.limbo))
 	end
 	self:pushEvent({ type = "CombatEnd", result = self.phase })
-	self:emit("CombatEnd", { result = self.phase })
+	self.endPending = true -- the CombatEnd hook runs once the current action has finished
+end
+
+-- Run the CombatEnd hook after the action that ended the fight is complete, so hooks that
+-- run on the same action (like a glitch roll on the killing card) are already applied.
+function CombatEngine:flushEnd()
+	if self.endPending then
+		self.endPending = false
+		self:emit("CombatEnd", { result = self.phase })
+	end
 end
 
 -- SNAPSHOT FOR THE CLIENT --------------------------------------------------------------------
@@ -546,6 +584,17 @@ function CombatEngine:snapshot()
 		discardCount = #self.discardPile,
 		exhaustCount = #self.exhaustPile,
 	}
+end
+
+-- Every card instance in every zone.
+function CombatEngine:allCardInstances()
+	local all = {}
+	for _, zone in { self.drawPile, self.hand, self.limbo, self.discardPile, self.exhaustPile } do
+		for _, card in zone do
+			table.insert(all, card)
+		end
+	end
+	return all
 end
 
 -- Every card uid in every zone. Used by tests to prove no card is lost or duplicated.

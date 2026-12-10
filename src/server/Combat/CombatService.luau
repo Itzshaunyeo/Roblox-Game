@@ -21,6 +21,8 @@ local Config = Shared:WaitForChild("Config")
 
 local CombatEngine = require(script.Parent.CombatEngine)
 local Effects = require(script.Parent.Effects)
+local GlitchSystem = require(script.Parent.GlitchSystem)
+local GlitchConfig = require(Config.Glitch)
 
 local DEFS = {
 	cards = require(Config.Cards),
@@ -34,6 +36,18 @@ local DEFS = {
 local CombatService = {}
 
 local sessions: { [Player]: any } = {}
+
+-- The player's deck for the current run. Glitches are written back here after each fight so a
+-- mutated card stays mutated "for the rest of the run". (Saving this to a DataStore comes later.)
+local runDecks: { [Player]: { any } } = {}
+
+local function newRunDeck()
+	local deck = {}
+	for index, cardId in DEFS.rules.StarterDeck do
+		table.insert(deck, { cardId = cardId, upgraded = false, mutation = nil, patched = false, runIndex = index })
+	end
+	return deck
+end
 
 -- Token bucket per player: a few quick clicks are fine, spam is dropped.
 local BUCKET_SIZE, REFILL_PER_SECOND = 8, 4
@@ -83,6 +97,23 @@ end
 function CombatService.startCombat(player: Player, options)
 	local engine = CombatEngine.new(DEFS, options)
 	sessions[player] = engine
+	GlitchSystem.attach(engine, GlitchConfig)
+	engine:on("CombatEnd", function(_, payload)
+		local deck = runDecks[player]
+		if not deck then
+			return
+		end
+		if payload.result == "Lost" then
+			runDecks[player] = nil -- losing ends the run
+			return
+		end
+		for _, instance in engine:allCardInstances() do
+			local entry = instance.runIndex and deck[instance.runIndex]
+			if entry then
+				entry.mutation = instance.mutation
+			end
+		end
+	end)
 	engine:start()
 	sendUpdate(player, engine)
 	return engine
@@ -102,9 +133,10 @@ local function onStartCombat(player: Player)
 		return
 	end
 	local rules = DEFS.rules
+	runDecks[player] = runDecks[player] or newRunDeck()
 	CombatService.startCombat(player, {
 		seed = Random.new():NextInteger(1, 2 ^ 31 - 1),
-		deck = rules.StarterDeck,
+		deck = runDecks[player],
 		enemyIds = rules.TestEncounter,
 	})
 end
@@ -151,6 +183,7 @@ function CombatService.init()
 	Players.PlayerRemoving:Connect(function(player)
 		sessions[player] = nil
 		buckets[player] = nil
+		runDecks[player] = nil
 	end)
 end
 

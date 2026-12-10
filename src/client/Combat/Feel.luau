@@ -58,6 +58,60 @@ function Feel.flash(frame: GuiObject, color: Color3?)
 	Feel.tween(frame, 0.25, { BackgroundColor3 = original })
 end
 
+-- Glitch tear: the banner text jitters and flickers between colours while horizontal
+-- "scanline" bars tear across the screen, then everything snaps back. About 0.8 seconds.
+function Feel.glitchBurst(layer: GuiObject, text: string, color: Color3)
+	local banner = Instance.new("TextLabel")
+	banner.Name = "GlitchBanner"
+	banner.BackgroundTransparency = 1
+	banner.AnchorPoint = Vector2.new(0.5, 0.5)
+	banner.Position = UDim2.fromScale(0.5, 0.42)
+	banner.Size = UDim2.fromScale(0.6, 0.09)
+	banner.Font = Enum.Font.Arcade
+	banner.TextScaled = true
+	banner.Text = text
+	banner.TextColor3 = color
+	banner.TextStrokeTransparency = 0
+	banner.ZIndex = 70
+	banner.Parent = layer
+
+	local bars = {}
+	for i = 1, 5 do
+		local bar = Instance.new("Frame")
+		bar.Name = "Tear" .. i
+		bar.BorderSizePixel = 0
+		bar.BackgroundColor3 = if i % 2 == 0 then Color3.fromRGB(255, 0, 170) else Color3.fromRGB(0, 255, 230)
+		bar.BackgroundTransparency = 0.5
+		bar.Size = UDim2.new(1.2, 0, 0, math.random(3, 14))
+		bar.ZIndex = 69
+		bar.Parent = layer
+		table.insert(bars, bar)
+	end
+
+	local flicker = { color, Color3.new(1, 1, 1), Color3.fromRGB(255, 0, 170), Color3.fromRGB(0, 255, 230) }
+	task.spawn(function()
+		for step = 1, 16 do
+			banner.Position = UDim2.new(0.5, math.random(-14, 14), 0.42, math.random(-6, 6))
+			banner.TextColor3 = flicker[math.random(1, #flicker)]
+			banner.TextTransparency = if step % 4 == 0 then 0.7 else 0
+			for _, bar in bars do
+				bar.Position = UDim2.new(math.random(-20, 0) / 100, 0, math.random(5, 95) / 100, 0)
+				bar.Visible = math.random() < 0.7
+			end
+			task.wait(0.035)
+		end
+		for _, bar in bars do
+			bar:Destroy()
+		end
+		banner.Position = UDim2.fromScale(0.5, 0.42)
+		banner.TextColor3 = color
+		task.wait(0.6)
+		Feel.tween(banner, 0.3, { TextTransparency = 1, TextStrokeTransparency = 1 })
+		task.wait(0.3)
+		banner:Destroy()
+	end)
+end
+
 -- Trauma-based shake: shake = trauma^2, trauma decays over time, so small hits barely move
 -- the screen and big hits really kick. Moves one root frame, never the camera.
 local shakeTarget: GuiObject? = nil

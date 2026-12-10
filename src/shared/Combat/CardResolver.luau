@@ -60,6 +60,8 @@ local function describeEffect(effect, statuses, damageFor): string
 		return if effect.amount == 1 then "Draw 1 card." else `Draw {effect.amount} cards.`
 	elseif op == "GainRam" then
 		return `Gain {effect.amount} RAM.`
+	elseif op == "Heal" then
+		return `Heal {effect.amount} HP.`
 	elseif op == "LoseHp" then
 		return `Lose {effect.amount} HP.`
 	end
@@ -98,6 +100,9 @@ function CardResolver.keywords(card): { string }
 	end
 	if (card.exhaust or card.type == "Power") and not seen.Exhaust then
 		table.insert(found, "Exhaust")
+	end
+	if card.mutation then
+		table.insert(found, card.mutation)
 	end
 	return found
 end

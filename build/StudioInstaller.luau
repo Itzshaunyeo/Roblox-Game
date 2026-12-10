@@ -69,6 +69,8 @@ local function describeEffect(effect, statuses, damageFor): string
 		return if effect.amount == 1 then "Draw 1 card." else `Draw {effect.amount} cards.`
 	elseif op == "GainRam" then
 		return `Gain {effect.amount} RAM.`
+	elseif op == "Heal" then
+		return `Heal {effect.amount} HP.`
 	elseif op == "LoseHp" then
 		return `Lose {effect.amount} HP.`
 	end
@@ -108,6 +110,9 @@ function CardResolver.keywords(card): { string }
 	if (card.exhaust or card.type == "Power") and not seen.Exhaust then
 		table.insert(found, "Exhaust")
 	end
+	if card.mutation then
+		table.insert(found, card.mutation)
+	end
 	return found
 end
 
@@ -133,6 +138,7 @@ n4.Source = [=[
 --   description  optional; if left out, the text is written from the effects automatically
 --   upgrade      the improved version (for rest-site upgrades later). Same fields, only
 --                the ones that change.
+--   locked       true = not in the reward pool until unlocked by winning a run (meta-progression)
 --   mutations    the glitch forms this card can turn into (glitch system, built later).
 --                Each one only lists the fields that change, like upgrade does.
 --                The combat engine already knows how to read a mutated card.
@@ -145,6 +151,7 @@ n4.Source = [=[
 --   { op = "Draw", amount = 1 }
 --   { op = "GainRam", amount = 1 }
 --   { op = "LoseHp", amount = 3 }                 the player pays HP (for cursed cards)
+--   { op = "Heal", amount = 4 }
 
 local Cards = {
 	-- STARTER DECK -------------------------------------------------------------------------
@@ -218,7 +225,11 @@ local Cards = {
 		target = "Enemy",
 		effects = { { op = "Damage", amount = 3 }, { op = "Draw", amount = 1 } },
 		upgrade = { effects = { { op = "Damage", amount = 5 }, { op = "Draw", amount = 1 } } },
-		mutations = {},
+		mutations = {
+			Overclocked = { effects = { { op = "Damage", amount = 3 }, { op = "Draw", amount = 2 } } },
+			Scrambled = { effects = { { op = "Damage", amount = 1, hits = 3 }, { op = "Draw", amount = 1 } } },
+			Corrupted = { effects = { { op = "Damage", amount = 3 } } },
+		},
 	},
 	malware_drip = {
 		name = "Malware Drip",
@@ -228,7 +239,11 @@ local Cards = {
 		target = "Enemy",
 		effects = { { op = "ApplyStatus", status = "Virus", amount = 5 } },
 		upgrade = { effects = { { op = "ApplyStatus", status = "Virus", amount = 7 } } },
-		mutations = {},
+		mutations = {
+			Overclocked = { effects = { { op = "ApplyStatus", status = "Virus", amount = 7 } } },
+			Scrambled = { cost = 0, effects = { { op = "ApplyStatus", status = "Virus", amount = 3 } } },
+			Corrupted = { effects = { { op = "ApplyStatus", status = "Virus", amount = 5 }, { op = "LoseHp", amount = 2 } } },
+		},
 	},
 	cache_dump = {
 		name = "Cache Dump",
@@ -239,7 +254,11 @@ local Cards = {
 		exhaust = true,
 		effects = { { op = "Draw", amount = 2 }, { op = "GainRam", amount = 1 } },
 		upgrade = { cost = 0 },
-		mutations = {},
+		mutations = {
+			Overclocked = { effects = { { op = "Draw", amount = 3 }, { op = "GainRam", amount = 1 } } },
+			Scrambled = { exhaust = false, effects = { { op = "Draw", amount = 1 }, { op = "GainRam", amount = 1 } } },
+			Corrupted = { effects = { { op = "Draw", amount = 2 } } },
+		},
 	},
 	lag_spike = {
 		name = "Lag Spike",
@@ -257,7 +276,11 @@ local Cards = {
 				{ op = "ApplyStatus", status = "Lagged", amount = 2 },
 			},
 		},
-		mutations = {},
+		mutations = {
+			Overclocked = { effects = { { op = "Block", amount = 6 }, { op = "ApplyStatus", status = "Lagged", amount = 2 } } },
+			Scrambled = { effects = { { op = "Block", amount = 4 }, { op = "ApplyStatus", status = "Exposed", amount = 2 } } },
+			Corrupted = { effects = { { op = "ApplyStatus", status = "Lagged", amount = 2 } } },
+		},
 	},
 	overclock_core = {
 		name = "Overclock Core",
@@ -267,7 +290,233 @@ local Cards = {
 		target = "Self",
 		effects = { { op = "ApplyStatus", status = "Overclock", amount = 2, to = "Self" } },
 		upgrade = { effects = { { op = "ApplyStatus", status = "Overclock", amount = 3, to = "Self" } } },
-		mutations = {},
+		mutations = {
+			Overclocked = { effects = { { op = "ApplyStatus", status = "Overclock", amount = 3, to = "Self" } } },
+			Scrambled = { cost = 0, effects = { { op = "ApplyStatus", status = "Overclock", amount = 1, to = "Self" } } },
+			Corrupted = {
+				effects = {
+					{ op = "ApplyStatus", status = "Overclock", amount = 2, to = "Self" },
+					{ op = "ApplyStatus", status = "Lagged", amount = 1, to = "Self" },
+				},
+			},
+		},
+	},
+
+	-- ATTACKS ---------------------------------------------------------------------------------
+	double_tap = {
+		name = "Double Tap",
+		type = "Attack",
+		rarity = "Common",
+		cost = 1,
+		target = "Enemy",
+		effects = { { op = "Damage", amount = 4, hits = 2 } },
+		upgrade = { effects = { { op = "Damage", amount = 6, hits = 2 } } },
+		mutations = {
+			Overclocked = { effects = { { op = "Damage", amount = 4, hits = 3 } } },
+			Scrambled = { effects = { { op = "Damage", amount = 2, hits = 4 } } },
+			Corrupted = { effects = { { op = "Damage", amount = 4, hits = 2 }, { op = "LoseHp", amount = 2 } } },
+		},
+	},
+	syntax_error = {
+		name = "Syntax Error",
+		type = "Attack",
+		rarity = "Common",
+		cost = 1,
+		target = "Enemy",
+		effects = { { op = "Damage", amount = 6 }, { op = "ApplyStatus", status = "Lagged", amount = 1 } },
+		upgrade = { effects = { { op = "Damage", amount = 8 }, { op = "ApplyStatus", status = "Lagged", amount = 2 } } },
+		mutations = {
+			Overclocked = { effects = { { op = "Damage", amount = 8 }, { op = "ApplyStatus", status = "Lagged", amount = 2 } } },
+			Scrambled = { effects = { { op = "Damage", amount = 6 }, { op = "ApplyStatus", status = "Exposed", amount = 1 } } },
+			Corrupted = { effects = { { op = "Damage", amount = 6 }, { op = "ApplyStatus", status = "Lagged", amount = 1, to = "Self" } } },
+		},
+	},
+	buffer_overflow = {
+		name = "Buffer Overflow",
+		type = "Attack",
+		rarity = "Common",
+		cost = 2,
+		target = "Enemy",
+		effects = { { op = "Damage", amount = 14 } },
+		upgrade = { effects = { { op = "Damage", amount = 18 } } },
+		mutations = {
+			Overclocked = { effects = { { op = "Damage", amount = 18 } } },
+			Scrambled = { cost = 1, effects = { { op = "Damage", amount = 9 } } },
+			Corrupted = { effects = { { op = "Damage", amount = 14 }, { op = "LoseHp", amount = 3 } } },
+		},
+	},
+	null_pointer = {
+		name = "Null Pointer",
+		type = "Attack",
+		rarity = "Uncommon",
+		cost = 1,
+		target = "Enemy",
+		exhaust = true,
+		effects = { { op = "Damage", amount = 13 } },
+		upgrade = { effects = { { op = "Damage", amount = 17 } } },
+		mutations = {
+			Overclocked = { exhaust = false },
+			Scrambled = { cost = 0, effects = { { op = "Damage", amount = 8 } } },
+			Corrupted = { effects = { { op = "Damage", amount = 13 }, { op = "LoseHp", amount = 4 } } },
+		},
+	},
+	ddos = {
+		name = "DDoS",
+		type = "Attack",
+		rarity = "Rare",
+		cost = 2,
+		target = "Enemy",
+		locked = true,
+		effects = { { op = "Damage", amount = 3, hits = 5 } },
+		upgrade = { effects = { { op = "Damage", amount = 4, hits = 5 } } },
+		mutations = {
+			Overclocked = { effects = { { op = "Damage", amount = 3, hits = 7 } } },
+			Scrambled = { effects = { { op = "Damage", amount = 7, hits = 2 } } },
+			Corrupted = { cost = 3 },
+		},
+	},
+	kernel_panic = {
+		name = "Kernel Panic",
+		type = "Attack",
+		rarity = "Rare",
+		cost = 3,
+		target = "Enemy",
+		locked = true,
+		effects = { { op = "Damage", amount = 24 }, { op = "ApplyStatus", status = "Exposed", amount = 2 } },
+		upgrade = { effects = { { op = "Damage", amount = 30 }, { op = "ApplyStatus", status = "Exposed", amount = 2 } } },
+		mutations = {
+			Overclocked = { cost = 2 },
+			Scrambled = { effects = { { op = "Damage", amount = 12, hits = 2 } } },
+			Corrupted = { effects = { { op = "Damage", amount = 24 }, { op = "LoseHp", amount = 6 } } },
+		},
+	},
+
+	-- SKILLS ----------------------------------------------------------------------------------
+	defrag = {
+		name = "Defrag",
+		type = "Skill",
+		rarity = "Common",
+		cost = 2,
+		target = "Self",
+		effects = { { op = "Block", amount = 12 } },
+		upgrade = { effects = { { op = "Block", amount = 16 } } },
+		mutations = {
+			Overclocked = { effects = { { op = "Block", amount = 16 } } },
+			Scrambled = { cost = 1, effects = { { op = "Block", amount = 7 } } },
+			Corrupted = { effects = { { op = "Block", amount = 12 }, { op = "LoseHp", amount = 2 } } },
+		},
+	},
+	undo = {
+		name = "Undo",
+		type = "Skill",
+		rarity = "Common",
+		cost = 1,
+		target = "Self",
+		effects = { { op = "Block", amount = 6 }, { op = "Draw", amount = 1 } },
+		upgrade = { effects = { { op = "Block", amount = 9 }, { op = "Draw", amount = 1 } } },
+		mutations = {
+			Overclocked = { effects = { { op = "Block", amount = 6 }, { op = "Draw", amount = 2 } } },
+			Scrambled = { effects = { { op = "Block", amount = 3 }, { op = "GainRam", amount = 1 } } },
+			Corrupted = { effects = { { op = "Block", amount = 6 } } },
+		},
+	},
+	quarantine = {
+		name = "Quarantine",
+		type = "Skill",
+		rarity = "Uncommon",
+		cost = 1,
+		target = "Enemy",
+		exhaust = true,
+		effects = {
+			{ op = "ApplyStatus", status = "Lagged", amount = 2 },
+			{ op = "ApplyStatus", status = "Exposed", amount = 2 },
+		},
+		upgrade = { cost = 0 },
+		mutations = {
+			Overclocked = { exhaust = false },
+			Scrambled = { effects = { { op = "ApplyStatus", status = "Virus", amount = 6 } } },
+			Corrupted = {
+				effects = {
+					{ op = "ApplyStatus", status = "Lagged", amount = 2 },
+					{ op = "ApplyStatus", status = "Exposed", amount = 1, to = "Self" },
+				},
+			},
+		},
+	},
+	trojan_horse = {
+		name = "Trojan Horse",
+		type = "Skill",
+		rarity = "Uncommon",
+		cost = 2,
+		target = "Enemy",
+		effects = { { op = "ApplyStatus", status = "Virus", amount = 10 } },
+		upgrade = { effects = { { op = "ApplyStatus", status = "Virus", amount = 14 } } },
+		mutations = {
+			Overclocked = { cost = 1 },
+			Scrambled = { effects = { { op = "ApplyStatus", status = "Virus", amount = 5 }, { op = "Draw", amount = 2 } } },
+			Corrupted = { effects = { { op = "ApplyStatus", status = "Virus", amount = 10 }, { op = "ApplyStatus", status = "Virus", amount = 2, to = "Self" } } },
+		},
+	},
+	overvolt = {
+		name = "Overvolt",
+		type = "Skill",
+		rarity = "Rare",
+		cost = 0,
+		target = "None",
+		exhaust = true,
+		locked = true,
+		effects = { { op = "GainRam", amount = 2 }, { op = "LoseHp", amount = 3 } },
+		upgrade = { effects = { { op = "GainRam", amount = 3 }, { op = "LoseHp", amount = 3 } } },
+		mutations = {
+			Overclocked = { effects = { { op = "GainRam", amount = 2 } } },
+			Scrambled = { effects = { { op = "GainRam", amount = 1 }, { op = "Draw", amount = 2 } } },
+			Corrupted = { effects = { { op = "GainRam", amount = 2 }, { op = "LoseHp", amount = 7 } } },
+		},
+	},
+
+	-- POWERS (always Exhaust; they add a status that works every turn) ----------------------
+	auto_firewall = {
+		name = "Auto Firewall",
+		type = "Power",
+		rarity = "Uncommon",
+		cost = 2,
+		target = "Self",
+		effects = { { op = "ApplyStatus", status = "AutoFirewall", amount = 4, to = "Self" } },
+		upgrade = { effects = { { op = "ApplyStatus", status = "AutoFirewall", amount = 6, to = "Self" } } },
+		mutations = {
+			Overclocked = { cost = 1 },
+			Scrambled = { effects = { { op = "ApplyStatus", status = "Regen", amount = 2, to = "Self" } } },
+			Corrupted = { cost = 3 },
+		},
+	},
+	hyperthreading = {
+		name = "Hyperthreading",
+		type = "Power",
+		rarity = "Rare",
+		cost = 3,
+		target = "Self",
+		locked = true,
+		effects = { { op = "ApplyStatus", status = "Hyperthread", amount = 1, to = "Self" } },
+		upgrade = { cost = 2 },
+		mutations = {
+			Overclocked = { cost = 2 },
+			Scrambled = { effects = { { op = "ApplyStatus", status = "Hyperthread", amount = 2, to = "Self" }, { op = "ApplyStatus", status = "Lagged", amount = 3, to = "Self" } } },
+			Corrupted = { effects = { { op = "ApplyStatus", status = "Hyperthread", amount = 1, to = "Self" }, { op = "LoseHp", amount = 8 } } },
+		},
+	},
+	self_repair = {
+		name = "Self-Repair",
+		type = "Power",
+		rarity = "Uncommon",
+		cost = 1,
+		target = "Self",
+		effects = { { op = "ApplyStatus", status = "Regen", amount = 2, to = "Self" } },
+		upgrade = { effects = { { op = "ApplyStatus", status = "Regen", amount = 3, to = "Self" } } },
+		mutations = {
+			Overclocked = { effects = { { op = "ApplyStatus", status = "Regen", amount = 3, to = "Self" } } },
+			Scrambled = { effects = { { op = "ApplyStatus", status = "AutoFirewall", amount = 3, to = "Self" } } },
+			Corrupted = { cost = 2 },
+		},
 	},
 }
 
@@ -373,8 +622,38 @@ end
 return Enemies
 ]=]
 n6.Parent = n3
-local n7 = Instance.new("ModuleScript") n7.Name = "Statuses"
+local n7 = Instance.new("ModuleScript") n7.Name = "Glitch"
 n7.Source = [=[
+-- Glitch (ModuleScript)
+-- The core Glitch Dungeon mechanic. Each time you play a card, it may glitch into one of the
+-- mutated forms listed under that card's `mutations` in Cards. The new form stays for the
+-- rest of the run. A Patched card (done at save points) never glitches again.
+--
+-- Only forms the card actually lists can be rolled; the weights of the others are ignored.
+
+local Glitch = {
+	ChancePerPlay = 0.2, -- 20% chance each time a card that can still glitch is played
+
+	Weights = {
+		Overclocked = 45, -- good
+		Scrambled = 35, -- weird
+		Corrupted = 20, -- cursed
+	},
+
+	-- Tooltip text for each form.
+	Descriptions = {
+		Overclocked = "Overclocked: this card glitched into a stronger form for the rest of the run.",
+		Scrambled = "Scrambled: this card glitched into a strange new form for the rest of the run.",
+		Corrupted = "Corrupted: this card glitched into a cursed form for the rest of the run. Patch it at a save point.",
+		Patched = "Patched: locked in its current form. It will not glitch again.",
+	},
+}
+
+return Glitch
+]=]
+n7.Parent = n3
+local n8 = Instance.new("ModuleScript") n8.Name = "Statuses"
+n8.Source = [=[
 -- Statuses (ModuleScript)
 -- Buffs and debuffs, as data. The combat engine reads these fields; it has no code that
 -- names a specific status. To add one, add an entry using the fields below.
@@ -390,6 +669,8 @@ n7.Source = [=[
 --   outgoingMult  number = multiplies damage the owner deals (0.75 = 25% less)
 --   incomingMult  number = multiplies damage the owner takes (1.5 = 50% more)
 --   tickDamage    true  = owner loses HP equal to stacks at the start of its turn (ignores Block)
+--   onTurnStart   effect ops run at the start of the owner's turn (amount = "stacks" uses the
+--                 status's current stacks). This is how Powers work.
 --
 -- Block is not a status: it is a number on each fighter and clears at the start of its turn.
 
@@ -422,6 +703,27 @@ local Statuses = {
 		decay = "AfterTick",
 		tickDamage = true,
 	},
+	AutoFirewall = {
+		name = "Auto Firewall",
+		kind = "Buff",
+		description = "Gains {amount} Block at the start of each turn.",
+		decay = "Never",
+		onTurnStart = { { op = "Block", amount = "stacks" } },
+	},
+	Hyperthread = {
+		name = "Hyperthread",
+		kind = "Buff",
+		description = "Draws {amount} extra card(s) at the start of each turn.",
+		decay = "Never",
+		onTurnStart = { { op = "Draw", amount = "stacks" } },
+	},
+	Regen = {
+		name = "Self-Repair",
+		kind = "Buff",
+		description = "Heals {amount} HP at the start of each turn.",
+		decay = "Never",
+		onTurnStart = { { op = "Heal", amount = "stacks" } },
+	},
 }
 
 for id, status in Statuses do
@@ -430,15 +732,15 @@ end
 
 return Statuses
 ]=]
-n7.Parent = n3
+n8.Parent = n3
 n3.Parent = n0
 n0.Parent = parent
 end
 do
 local parent = game:GetService("ServerScriptService")
 local old = parent:FindFirstChild("Server") if old then old:Destroy() end
-local n8 = Instance.new("Script") n8.Name = "Server"
-n8.Source = [=[
+local n9 = Instance.new("Script") n9.Name = "Server"
+n9.Source = [=[
 -- Server (Script) — ServerScriptService.Server
 -- The only server Script. It starts each system's ModuleScript in order.
 
@@ -447,9 +749,9 @@ local CombatService = require(script.Combat.CombatService)
 CombatService.init()
 print("[Glitch Dungeon] server ready")
 ]=]
-local n9 = Instance.new("Folder") n9.Name = "Combat"
-local n10 = Instance.new("ModuleScript") n10.Name = "CombatEngine"
-n10.Source = [=[
+local n10 = Instance.new("Folder") n10.Name = "Combat"
+local n11 = Instance.new("ModuleScript") n11.Name = "CombatEngine"
+n11.Source = [=[
 -- CombatEngine (ModuleScript)
 -- The rules of ONE fight. Pure logic: no Instances, no remotes, no UI. That makes it easy
 -- to test, and impossible for a client to change, because it only ever runs on the server.
@@ -495,6 +797,7 @@ function CombatEngine.new(defs, options)
 	self.rules = defs.rules
 	self.deckRng = Rng.new(options.seed)
 	self.aiRng = Rng.new(options.seed * 31 + 7)
+	self.glitchRng = Rng.new(options.seed * 17 + 3)
 	self.hooks = {}
 	self.events = {}
 	self.effectsThisAction = 0
@@ -646,6 +949,14 @@ function CombatEngine:loseHp(target, amount: number)
 	self:checkEnd()
 end
 
+function CombatEngine:heal(target, amount: number)
+	local healed = math.min(amount, target.maxHp - target.hp)
+	if healed > 0 then
+		target.hp += healed
+		self:pushEvent({ type = "Heal", target = target.uid, amount = healed })
+	end
+end
+
 function CombatEngine:gainBlock(target, amount: number)
 	target.block += amount
 	self:pushEvent({ type = "Block", target = target.uid, amount = amount })
@@ -675,6 +986,22 @@ function CombatEngine:startOfTurn(fighter)
 			if def.decay == "AfterTick" then
 				self:decayStatus(fighter, statusId)
 			end
+			if self:isOver() then
+				return
+			end
+		end
+		if def.onTurnStart and stacks and stacks > 0 then
+			-- Powers like Auto Firewall: run the status's effects, with amount = "stacks"
+			-- meaning "as many as this status has".
+			local effects = {}
+			for _, effect in def.onTurnStart do
+				local copy = table.clone(effect)
+				if copy.amount == "stacks" then
+					copy.amount = stacks
+				end
+				table.insert(effects, copy)
+			end
+			self.defs.effects.resolve(self, effects, { source = fighter, target = fighter })
 			if self:isOver() then
 				return
 			end
@@ -802,6 +1129,7 @@ function CombatEngine:playCard(cardUid: number, targetUid: number?): (boolean, s
 
 	self:emit("CardPlayed", { instance = instance, card = card })
 	self:refreshIntents()
+	self:flushEnd()
 	return true
 end
 
@@ -814,6 +1142,7 @@ function CombatEngine:start()
 		self:chooseIntent(enemy)
 	end
 	self:startPlayerTurn()
+	self:flushEnd()
 end
 
 function CombatEngine:startPlayerTurn()
@@ -852,6 +1181,7 @@ function CombatEngine:endTurn(): (boolean, string?)
 		end
 	end
 	if self:isOver() then
+		self:flushEnd()
 		return true
 	end
 	self:emit("EnemyTurnEnd", { turn = self.turn })
@@ -859,6 +1189,7 @@ function CombatEngine:endTurn(): (boolean, string?)
 		self:chooseIntent(enemy)
 	end
 	self:startPlayerTurn()
+	self:flushEnd()
 	return true
 end
 
@@ -920,7 +1251,16 @@ function CombatEngine:checkEnd()
 		table.insert(self.discardPile, table.remove(self.limbo))
 	end
 	self:pushEvent({ type = "CombatEnd", result = self.phase })
-	self:emit("CombatEnd", { result = self.phase })
+	self.endPending = true -- the CombatEnd hook runs once the current action has finished
+end
+
+-- Run the CombatEnd hook after the action that ended the fight is complete, so hooks that
+-- run on the same action (like a glitch roll on the killing card) are already applied.
+function CombatEngine:flushEnd()
+	if self.endPending then
+		self.endPending = false
+		self:emit("CombatEnd", { result = self.phase })
+	end
 end
 
 -- SNAPSHOT FOR THE CLIENT --------------------------------------------------------------------
@@ -1000,6 +1340,17 @@ function CombatEngine:snapshot()
 	}
 end
 
+-- Every card instance in every zone.
+function CombatEngine:allCardInstances()
+	local all = {}
+	for _, zone in { self.drawPile, self.hand, self.limbo, self.discardPile, self.exhaustPile } do
+		for _, card in zone do
+			table.insert(all, card)
+		end
+	end
+	return all
+end
+
 -- Every card uid in every zone. Used by tests to prove no card is lost or duplicated.
 function CombatEngine:allCardUids(): { number }
 	local uids = {}
@@ -1013,9 +1364,9 @@ end
 
 return CombatEngine
 ]=]
-n10.Parent = n9
-local n11 = Instance.new("ModuleScript") n11.Name = "CombatService"
-n11.Source = [=[
+n11.Parent = n10
+local n12 = Instance.new("ModuleScript") n12.Name = "CombatService"
+n12.Source = [=[
 -- CombatService (ModuleScript)
 -- The bridge between players and CombatEngine. It owns:
 --   * the remotes in ReplicatedStorage.CombatRemotes (created here, nothing to make by hand)
@@ -1039,6 +1390,8 @@ local Config = Shared:WaitForChild("Config")
 
 local CombatEngine = require(script.Parent.CombatEngine)
 local Effects = require(script.Parent.Effects)
+local GlitchSystem = require(script.Parent.GlitchSystem)
+local GlitchConfig = require(Config.Glitch)
 
 local DEFS = {
 	cards = require(Config.Cards),
@@ -1052,6 +1405,18 @@ local DEFS = {
 local CombatService = {}
 
 local sessions: { [Player]: any } = {}
+
+-- The player's deck for the current run. Glitches are written back here after each fight so a
+-- mutated card stays mutated "for the rest of the run". (Saving this to a DataStore comes later.)
+local runDecks: { [Player]: { any } } = {}
+
+local function newRunDeck()
+	local deck = {}
+	for index, cardId in DEFS.rules.StarterDeck do
+		table.insert(deck, { cardId = cardId, upgraded = false, mutation = nil, patched = false, runIndex = index })
+	end
+	return deck
+end
 
 -- Token bucket per player: a few quick clicks are fine, spam is dropped.
 local BUCKET_SIZE, REFILL_PER_SECOND = 8, 4
@@ -1101,6 +1466,23 @@ end
 function CombatService.startCombat(player: Player, options)
 	local engine = CombatEngine.new(DEFS, options)
 	sessions[player] = engine
+	GlitchSystem.attach(engine, GlitchConfig)
+	engine:on("CombatEnd", function(_, payload)
+		local deck = runDecks[player]
+		if not deck then
+			return
+		end
+		if payload.result == "Lost" then
+			runDecks[player] = nil -- losing ends the run
+			return
+		end
+		for _, instance in engine:allCardInstances() do
+			local entry = instance.runIndex and deck[instance.runIndex]
+			if entry then
+				entry.mutation = instance.mutation
+			end
+		end
+	end)
 	engine:start()
 	sendUpdate(player, engine)
 	return engine
@@ -1120,9 +1502,10 @@ local function onStartCombat(player: Player)
 		return
 	end
 	local rules = DEFS.rules
+	runDecks[player] = runDecks[player] or newRunDeck()
 	CombatService.startCombat(player, {
 		seed = Random.new():NextInteger(1, 2 ^ 31 - 1),
-		deck = rules.StarterDeck,
+		deck = runDecks[player],
 		enemyIds = rules.TestEncounter,
 	})
 end
@@ -1169,14 +1552,15 @@ function CombatService.init()
 	Players.PlayerRemoving:Connect(function(player)
 		sessions[player] = nil
 		buckets[player] = nil
+		runDecks[player] = nil
 	end)
 end
 
 return CombatService
 ]=]
-n11.Parent = n9
-local n12 = Instance.new("ModuleScript") n12.Name = "Effects"
-n12.Source = [=[
+n12.Parent = n10
+local n13 = Instance.new("ModuleScript") n13.Name = "Effects"
+n13.Source = [=[
 -- Effects (ModuleScript)
 -- The ONE place where effect ops do something. Cards, enemy moves, and later relics and
 -- glitch mutations all describe what they do as a list of ops; this module runs that list.
@@ -1225,6 +1609,10 @@ Effects.ops = {
 		end
 	end,
 
+	Heal = function(engine, effect, ctx)
+		engine:heal(ctx.source, effect.amount)
+	end,
+
 	LoseHp = function(engine, effect, ctx)
 		engine:loseHp(ctx.source, effect.amount)
 	end,
@@ -1252,9 +1640,9 @@ end
 
 return Effects
 ]=]
-n12.Parent = n9
-local n13 = Instance.new("ModuleScript") n13.Name = "EnemyAI"
-n13.Source = [=[
+n13.Parent = n10
+local n14 = Instance.new("ModuleScript") n14.Name = "EnemyAI"
+n14.Source = [=[
 -- EnemyAI (ModuleScript)
 -- Picks each enemy's next move (its intent). Weighted random with two simple rules, which is
 -- the right size of AI for a turn-based card game (game-ai skill: pick the simplest model
@@ -1292,9 +1680,61 @@ end
 
 return EnemyAI
 ]=]
-n13.Parent = n9
-local n14 = Instance.new("ModuleScript") n14.Name = "Rng"
-n14.Source = [=[
+n14.Parent = n10
+local n15 = Instance.new("ModuleScript") n15.Name = "GlitchSystem"
+n15.Source = [=[
+-- GlitchSystem (ModuleScript)
+-- Plugs the glitch mutation mechanic into a fight through the engine's "CardPlayed" hook.
+-- It changes only the played card instance's `mutation` field; CardResolver turns that into
+-- the card's mutated data. Rolls use the engine's own glitch random stream, so a saved
+-- run replays the same glitches.
+
+local GlitchSystem = {}
+
+-- Which of the card's listed forms can it become right now? (none if already glitched or patched)
+function GlitchSystem.possibleForms(cardDef, instance, weights): { [string]: number }
+	local forms = {}
+	if instance.mutation or instance.patched or not cardDef.mutations then
+		return forms
+	end
+	for form, weight in weights do
+		if cardDef.mutations[form] then
+			forms[form] = weight
+		end
+	end
+	return forms
+end
+
+function GlitchSystem.attach(engine, glitchConfig)
+	engine:on("CardPlayed", function(_, payload)
+		local instance = payload.instance
+		local cardDef = engine.defs.cards[instance.cardId]
+		local forms = GlitchSystem.possibleForms(cardDef, instance, glitchConfig.Weights)
+		if next(forms) == nil then
+			return
+		end
+		if engine.glitchRng:nextNumber() >= glitchConfig.ChancePerPlay then
+			return
+		end
+		local form = engine.glitchRng:weightedPick(forms)
+		if not form then
+			return
+		end
+		instance.mutation = form
+		engine:pushEvent({ type = "Glitch", uid = instance.uid, cardId = instance.cardId, name = cardDef.name, mutation = form })
+	end)
+end
+
+-- Save points: lock a run-deck entry in its current form.
+function GlitchSystem.patch(entry)
+	entry.patched = true
+end
+
+return GlitchSystem
+]=]
+n15.Parent = n10
+local n16 = Instance.new("ModuleScript") n16.Name = "Rng"
+n16.Source = [=[
 -- Rng (ModuleScript)
 -- A tiny seeded random number generator (xorshift32) written in plain Luau.
 --
@@ -1384,15 +1824,15 @@ end
 
 return Rng
 ]=]
-n14.Parent = n9
-n9.Parent = n8
-n8.Parent = parent
+n16.Parent = n10
+n10.Parent = n9
+n9.Parent = parent
 end
 do
 local parent = game:GetService("StarterPlayer"):WaitForChild("StarterPlayerScripts")
 local old = parent:FindFirstChild("Client") if old then old:Destroy() end
-local n15 = Instance.new("LocalScript") n15.Name = "Client"
-n15.Source = [=[
+local n17 = Instance.new("LocalScript") n17.Name = "Client"
+n17.Source = [=[
 -- Client (LocalScript) — StarterPlayer.StarterPlayerScripts.Client
 -- Connects the combat screen to the server. It only SENDS requests ("play card X on Y",
 -- "end turn") and SHOWS what the server answers. All rules run on the server.
@@ -1426,9 +1866,9 @@ end)
 -- Until the run map exists, jump straight into the test fight.
 remotes:WaitForChild("StartCombat"):FireServer()
 ]=]
-local n16 = Instance.new("Folder") n16.Name = "Combat"
-local n17 = Instance.new("ModuleScript") n17.Name = "CombatUI"
-n17.Source = [=[
+local n18 = Instance.new("Folder") n18.Name = "Combat"
+local n19 = Instance.new("ModuleScript") n19.Name = "CombatUI"
+n19.Source = [=[
 -- CombatUI (ModuleScript)
 -- Draws the fight and turns taps, clicks and drags into requests. It never decides anything:
 -- it shows the snapshot the server sent and asks the server to play cards.
@@ -1446,7 +1886,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
 local Feel = require(script.Parent.Feel)
-local Statuses = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Statuses"))
+local ConfigFolder = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
+local Statuses = require(ConfigFolder:WaitForChild("Statuses"))
+local Glitch = require(ConfigFolder:WaitForChild("Glitch"))
 
 local CombatUI = {}
 
@@ -1482,6 +1924,9 @@ local KEYWORD_TEXT = {
 }
 for id, status in Statuses do
 	KEYWORD_TEXT[id] = status.name .. ": " .. string.gsub(status.description, "{amount}", "X")
+end
+for form, text in Glitch.Descriptions do
+	KEYWORD_TEXT[form] = text
 end
 
 local ERROR_TEXT = {
@@ -1783,6 +2228,8 @@ function CombatUI:render(snapshot, events)
 				return
 			end
 			self.endTitle.Text = if snapshot.phase == "Won" then "THREAT DELETED" else "BYTE CRASHED"
+			-- Winning keeps your (glitched) deck for the next fight; losing starts a new run.
+			self.againButton.Text = if snapshot.phase == "Won" then "NEXT FIGHT" else "NEW RUN"
 			self.endTitle.TextColor3 = if snapshot.phase == "Won" then COLORS.ram else COLORS.hp
 			self.endScreen.Visible = true
 		end)
@@ -1809,6 +2256,15 @@ function CombatUI:playEvents(events)
 			if event.blocked > 0 then
 				Feel.floatText(self.root, target, `🛡{event.blocked}`, COLORS.block)
 			end
+		elseif event.type == "Heal" then
+			Feel.floatText(self.root, self:fighterFrame(event.target), `+{event.amount}`, COLORS.ram)
+		elseif event.type == "Glitch" then
+			task.delay(0.25, function()
+				Feel.glitchBurst(self.root, `{string.upper(event.name)} GLITCHED: {string.upper(event.mutation)}`,
+					COLORS[event.mutation] or COLORS.text)
+				Feel.flash(self.discardPile, COLORS[event.mutation])
+				Feel.addTrauma(0.35)
+			end)
 		elseif event.type == "Block" then
 			Feel.floatText(self.root, self:fighterFrame(event.target), `+{event.amount} 🛡`, COLORS.block)
 		elseif event.type == "Status" then
@@ -1865,9 +2321,9 @@ function CombatUI:makeCard(data)
 	make("Frame", { Name = "Art", Position = UDim2.fromScale(0.08, 0.27), Size = UDim2.fromScale(0.84, 0.3),
 		BackgroundColor3 = typeColor, BackgroundTransparency = 0.6, ZIndex = 2, Parent = card }, { corner(4),
 		label({ Name = "TypeLabel", Size = UDim2.fromScale(1, 1), Text = string.upper(data.type), TextTransparency = 0.3, ZIndex = 3 }) })
-	label({ Name = "Description", Position = UDim2.fromScale(0.08, 0.6), Size = UDim2.fromScale(0.84, 0.36), Font = Enum.Font.Code,
+	label({ Name = "Description", Position = UDim2.fromScale(0.08, 0.59), Size = UDim2.fromScale(0.84, 0.31), Font = Enum.Font.Code,
 		TextWrapped = true, ZIndex = 2, Parent = card }, { make("UITextSizeConstraint", { MaxTextSize = 18 }) })
-	label({ Name = "Mutation", Position = UDim2.fromScale(0, 0.92), Size = UDim2.fromScale(1, 0.08), Text = "", ZIndex = 3, Parent = card })
+	label({ Name = "Mutation", Position = UDim2.fromScale(0.05, 0.9), Size = UDim2.fromScale(0.9, 0.08), Text = "", ZIndex = 3, Parent = card })
 
 	card.MouseEnter:Connect(function()
 		self.hoverUid = data.uid
@@ -1894,6 +2350,10 @@ function CombatUI:updateCard(card, data)
 	card.Description.Text = data.description
 	card.Mutation.Text = if data.mutation then string.upper(data.mutation) else ""
 	card.Mutation.TextColor3 = COLORS[data.mutation or ""] or COLORS.text
+	local border = card:FindFirstChildOfClass("UIStroke")
+	if border then
+		border.Color = if data.mutation then COLORS[data.mutation] else (COLORS[data.type] or COLORS.Skill)
+	end
 	card.BackgroundColor3 = if data.playable then COLORS.panel else Color3.fromRGB(30, 28, 36)
 	card.Cost.TextColor3 = if data.playable then COLORS.ram else COLORS.hp
 end
@@ -2151,9 +2611,9 @@ end
 
 return CombatUI
 ]=]
-n17.Parent = n16
-local n18 = Instance.new("ModuleScript") n18.Name = "Feel"
-n18.Source = [=[
+n19.Parent = n18
+local n20 = Instance.new("ModuleScript") n20.Name = "Feel"
+n20.Source = [=[
 -- Feel (ModuleScript)
 -- Small "juice" helpers (game-feel skill): eased tweens, floating damage numbers,
 -- trauma-based screen shake and a hit flash. Purely visual: nothing here affects the fight.
@@ -2214,6 +2674,60 @@ function Feel.flash(frame: GuiObject, color: Color3?)
 	Feel.tween(frame, 0.25, { BackgroundColor3 = original })
 end
 
+-- Glitch tear: the banner text jitters and flickers between colours while horizontal
+-- "scanline" bars tear across the screen, then everything snaps back. About 0.8 seconds.
+function Feel.glitchBurst(layer: GuiObject, text: string, color: Color3)
+	local banner = Instance.new("TextLabel")
+	banner.Name = "GlitchBanner"
+	banner.BackgroundTransparency = 1
+	banner.AnchorPoint = Vector2.new(0.5, 0.5)
+	banner.Position = UDim2.fromScale(0.5, 0.42)
+	banner.Size = UDim2.fromScale(0.6, 0.09)
+	banner.Font = Enum.Font.Arcade
+	banner.TextScaled = true
+	banner.Text = text
+	banner.TextColor3 = color
+	banner.TextStrokeTransparency = 0
+	banner.ZIndex = 70
+	banner.Parent = layer
+
+	local bars = {}
+	for i = 1, 5 do
+		local bar = Instance.new("Frame")
+		bar.Name = "Tear" .. i
+		bar.BorderSizePixel = 0
+		bar.BackgroundColor3 = if i % 2 == 0 then Color3.fromRGB(255, 0, 170) else Color3.fromRGB(0, 255, 230)
+		bar.BackgroundTransparency = 0.5
+		bar.Size = UDim2.new(1.2, 0, 0, math.random(3, 14))
+		bar.ZIndex = 69
+		bar.Parent = layer
+		table.insert(bars, bar)
+	end
+
+	local flicker = { color, Color3.new(1, 1, 1), Color3.fromRGB(255, 0, 170), Color3.fromRGB(0, 255, 230) }
+	task.spawn(function()
+		for step = 1, 16 do
+			banner.Position = UDim2.new(0.5, math.random(-14, 14), 0.42, math.random(-6, 6))
+			banner.TextColor3 = flicker[math.random(1, #flicker)]
+			banner.TextTransparency = if step % 4 == 0 then 0.7 else 0
+			for _, bar in bars do
+				bar.Position = UDim2.new(math.random(-20, 0) / 100, 0, math.random(5, 95) / 100, 0)
+				bar.Visible = math.random() < 0.7
+			end
+			task.wait(0.035)
+		end
+		for _, bar in bars do
+			bar:Destroy()
+		end
+		banner.Position = UDim2.fromScale(0.5, 0.42)
+		banner.TextColor3 = color
+		task.wait(0.6)
+		Feel.tween(banner, 0.3, { TextTransparency = 1, TextStrokeTransparency = 1 })
+		task.wait(0.3)
+		banner:Destroy()
+	end)
+end
+
 -- Trauma-based shake: shake = trauma^2, trauma decays over time, so small hits barely move
 -- the screen and big hits really kick. Moves one root frame, never the camera.
 local shakeTarget: GuiObject? = nil
@@ -2249,9 +2763,9 @@ end)
 
 return Feel
 ]=]
-n18.Parent = n16
-n16.Parent = n15
-n15.Parent = parent
+n20.Parent = n18
+n18.Parent = n17
+n17.Parent = parent
 end
 print("[Glitch Dungeon] installed scripts from git")
 end

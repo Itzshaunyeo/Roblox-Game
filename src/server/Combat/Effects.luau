@@ -46,6 +46,10 @@ Effects.ops = {
 		end
 	end,
 
+	Heal = function(engine, effect, ctx)
+		engine:heal(ctx.source, effect.amount)
+	end,
+
 	LoseHp = function(engine, effect, ctx)
 		engine:loseHp(ctx.source, effect.amount)
 	end,

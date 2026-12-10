@@ -13,6 +13,8 @@
 --   outgoingMult  number = multiplies damage the owner deals (0.75 = 25% less)
 --   incomingMult  number = multiplies damage the owner takes (1.5 = 50% more)
 --   tickDamage    true  = owner loses HP equal to stacks at the start of its turn (ignores Block)
+--   onTurnStart   effect ops run at the start of the owner's turn (amount = "stacks" uses the
+--                 status's current stacks). This is how Powers work.
 --
 -- Block is not a status: it is a number on each fighter and clears at the start of its turn.
 
@@ -44,6 +46,27 @@ local Statuses = {
 		description = "Loses {amount} HP at the start of its turn, then Virus goes down by 1.",
 		decay = "AfterTick",
 		tickDamage = true,
+	},
+	AutoFirewall = {
+		name = "Auto Firewall",
+		kind = "Buff",
+		description = "Gains {amount} Block at the start of each turn.",
+		decay = "Never",
+		onTurnStart = { { op = "Block", amount = "stacks" } },
+	},
+	Hyperthread = {
+		name = "Hyperthread",
+		kind = "Buff",
+		description = "Draws {amount} extra card(s) at the start of each turn.",
+		decay = "Never",
+		onTurnStart = { { op = "Draw", amount = "stacks" } },
+	},
+	Regen = {
+		name = "Self-Repair",
+		kind = "Buff",
+		description = "Heals {amount} HP at the start of each turn.",
+		decay = "Never",
+		onTurnStart = { { op = "Heal", amount = "stacks" } },
 	},
 }
 
