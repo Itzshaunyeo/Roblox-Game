@@ -1,0 +1,5 @@
+# Toolchain manager: https://github.com/rojo-rbx/rokit
+# Run `rokit install` to get these tools.
+[tools]
+rojo = "rojo-rbx/rojo@7.7.0"
+wally = "UpliftGames/wally@0.3.2"
